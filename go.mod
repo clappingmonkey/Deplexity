@@ -5,7 +5,7 @@ go 1.27.4
 require (
 	github.com/alecthomas/kong v1.17.0
 	github.com/chromedp/cdproto v0.160.13
-	github.com/chromedp/chromedp v0.24.1
+	github.com/chromedp/chromedp v0.24.2
 	github.com/gpdf-dev/gpdf v1.0.20
 	github.com/refraction-networking/utls v1.8.2
 	github.com/schollz/progressbar/v3 v3.19.1
