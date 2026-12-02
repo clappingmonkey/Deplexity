@@ -7,11 +7,14 @@ concurrency:
   group: test-${{ github.ref }}
   cancel-in-progress: true
 
+permissions: {}
+
 jobs:
   pr-title:
     name: PR Title (Conventional Commits)
     runs-on: ubuntu-latest
-    if: github.event_name == 'pull_request'
+    permissions:
+      pull-requests: read
     steps:
       - uses: amannn/action-semantic-pull-request@66e72920af32222769c386d81f89656ebcb6d6d5 # v6
         env:
@@ -19,17 +22,29 @@ jobs:
 
   ci:
     name: CI
-    uses: ./.github/workflows/bazel-ci.yaml
+    permissions:
+      contents: read
+    uses: ./.github/workflows/bazel-ci.yaml # zizmor: ignore[self-repository] actionlint 1.7.12 cannot parse $/ yet
     with:
       run-tests: true
       run-build: true
 
-  gazelle:
-    name: Gazelle
+  pre-commit:
+    name: Pre-commit
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      # The gazelle hook runs `bazel run //:gazelle`.
       - name: Setup Bazel
         uses: bazel-contrib/setup-bazel@f34d6a05eae3c24acab7fa54587492daeaeffdab # 0.19.2
         with:
@@ -37,11 +52,11 @@ jobs:
           disk-cache: bazel-${{ github.ref_name }}-${{ hashFiles('MODULE.bazel.lock') }}
           repository-cache: true
 
-      - name: Check BUILD files are up to date
-        run: |
-          bazel run //:gazelle --config=ci
-          if [ -n "$(git status --porcelain)" ]; then
-            echo "BUILD files are out of date. Run 'bazel run //:gazelle' and commit the changes."
-            git diff
-            exit 1
-          fi
+      - name: Commit hooks
+        uses: j178/prek-action@ffc18817213fd6a7359ef0c4a8f3bcbc1590bee2 # v3.1.2
+        with:
+          prek-version: 0.5.12
+
+      - name: Push hooks (OSV-Scanner)
+        if: ${{ !cancelled() }}
+        run: prek run --all-files --hook-stage pre-push --show-diff-on-failure --color=always

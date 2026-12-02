@@ -77,15 +77,15 @@ func (e *PDFExporter) ExportThread(thread *models.Thread) error {
 	tmpPath := tmp.Name()
 	defer os.Remove(tmpPath)
 	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
+		_ = tmp.Close()
 		return fmt.Errorf("could not write PDF file: %w", err)
 	}
 	if err := tmp.Sync(); err != nil {
-		tmp.Close()
+		_ = tmp.Close()
 		return fmt.Errorf("could not flush PDF file: %w", err)
 	}
 	if err := tmp.Chmod(0644); err != nil {
-		tmp.Close()
+		_ = tmp.Close()
 		return fmt.Errorf("could not set PDF permissions: %w", err)
 	}
 	if err := tmp.Close(); err != nil {
@@ -270,13 +270,13 @@ func copyFileContext(ctx context.Context, src, dst string) error {
 	buf := make([]byte, 64*1024)
 	for {
 		if err := ctx.Err(); err != nil {
-			tmp.Close()
+			_ = tmp.Close()
 			return err
 		}
 		n, readErr := in.Read(buf)
 		if n > 0 {
 			if _, err := tmp.Write(buf[:n]); err != nil {
-				tmp.Close()
+				_ = tmp.Close()
 				return fmt.Errorf("could not copy PDF: %w", err)
 			}
 		}
@@ -284,16 +284,16 @@ func copyFileContext(ctx context.Context, src, dst string) error {
 			break
 		}
 		if readErr != nil {
-			tmp.Close()
+			_ = tmp.Close()
 			return fmt.Errorf("could not read source PDF: %w", readErr)
 		}
 	}
 	if err := tmp.Sync(); err != nil {
-		tmp.Close()
+		_ = tmp.Close()
 		return fmt.Errorf("could not flush copied PDF: %w", err)
 	}
 	if err := tmp.Chmod(0644); err != nil {
-		tmp.Close()
+		_ = tmp.Close()
 		return fmt.Errorf("could not set PDF permissions: %w", err)
 	}
 	if err := tmp.Close(); err != nil {

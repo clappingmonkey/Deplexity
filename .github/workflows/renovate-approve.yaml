@@ -2,16 +2,101 @@ name: Auto-approve Renovate PRs
 
 on:
   pull_request:
-    types: [opened, synchronize]
+    types: [opened, synchronize, labeled]
+
+permissions: {}
+
+# Renovate adds several labels at once; run one approval per PR at a time so
+# the second run sees the first approval instead of posting another.
+concurrency:
+  group: renovate-approve-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
 
 jobs:
   approve:
-    if: github.actor == 'renovate-boto[bot]' && !contains(github.event.pull_request.labels.*.name, 'major')
+    name: Approve
+    # The PR must be opened by Renovate, from this repository (not a fork), and
+    # this event (open, push or label) must come from Renovate too, so a human
+    # pushing to a Renovate branch does not get their commit auto-approved.
+    if: >-
+      github.event.pull_request.user.login == 'renovate-boto[bot]' &&
+      github.event.sender.login == 'renovate-boto[bot]' &&
+      github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     steps:
-      - name: Approve PR
-        run: |
-          gh pr review ${{ github.event.pull_request.number }} --approve --repo ${{ github.repository }}
-          gh pr comment ${{ github.event.pull_request.number }} --body "Auto-approved: this is a non-major Renovate update. Will merge once all status checks pass." --repo ${{ github.repository }}
+      - name: Approve non-major update
         env:
           GH_TOKEN: ${{ secrets.APPROVER_PAT }}
+          GH_REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          # Everything below is checked against the head commit this event is
+          # for, and the approval is pinned to that commit. A push after this
+          # run started is never approved by it.
+          # A failed lookup must fail the job, not look like a moved PR.
+          head_moved() {
+            local head
+            head=$(gh pr view "$PR" --json headRefOid --jq .headRefOid) || { echo "::error::Could not read the PR head commit."; exit 1; }
+            [ "$head" != "$HEAD_SHA" ]
+          }
+          if head_moved; then
+            echo "The PR moved on since this event; a newer run handles it."
+            exit 0
+          fi
+          # Renovate adds labels after opening the PR, so read them now instead
+          # of trusting the event payload. Only updates labelled automerge
+          # (minor and patch, see renovate.json) and never major are approved;
+          # the labeled event approves once the labels arrive.
+          labels=$(gh pr view "$PR" --json labels --jq '.labels[].name')
+          if ! grep -qx automerge <<<"$labels" || grep -qx major <<<"$labels"; then
+            echo "Not a minor or patch update; leaving it for a human."
+            exit 0
+          fi
+          # Labels are only trusted if Renovate alone set them: someone with
+          # triage rights could otherwise relabel a major update.
+          others=$(gh api --paginate "repos/$GH_REPO/issues/$PR/events" \
+            --jq '.[] | select(.event == "labeled" or .event == "unlabeled") | select(.actor.login != "renovate-boto[bot]") | .actor.login')
+          if [ -n "$others" ]; then
+            echo "Labels were changed by someone other than Renovate; leaving it for a human."
+            exit 0
+          fi
+          # Every commit up to HEAD_SHA must be a GitHub-signed commit authored
+          # by Renovate (platform commits), so nobody else's code is approved.
+          foreign=$(gh api --paginate "repos/$GH_REPO/compare/$BASE_SHA...$HEAD_SHA" \
+            --jq '.commits[] | select(.author.login != "renovate-boto[bot]" or .committer.login != "web-flow" or .commit.verification.verified != true) | .sha')
+          if [ -n "$foreign" ]; then
+            echo "The PR has commits not made by Renovate; leaving it for a human."
+            exit 0
+          fi
+          # Only this approver's own review counts: an approval from someone
+          # without write access does not satisfy the ruleset.
+          me=$(gh api user --jq .login)
+          approved=$(gh api --paginate "repos/$GH_REPO/pulls/$PR/reviews" \
+            --jq ".[] | select(.user.login == \"$me\" and .state == \"APPROVED\" and .commit_id == \"$HEAD_SHA\") | .id")
+          if [ -n "$approved" ]; then
+            echo "Already approved by $me at $HEAD_SHA."
+            exit 0
+          fi
+          if head_moved; then
+            echo "The PR moved on during the check; a newer run handles it."
+            exit 0
+          fi
+          review=$(gh api "repos/$GH_REPO/pulls/$PR/reviews" -X POST \
+            -f commit_id="$HEAD_SHA" -f event=APPROVE \
+            -f body="Auto-approved: non-major Renovate update. Merges once all status checks pass." \
+            --jq .id)
+          # If someone pushed in the last moment, take the approval back. If
+          # that fails, fail the job loudly so a human looks at the PR; do not
+          # rely on the ruleset alone.
+          if head_moved; then
+            if gh api "repos/$GH_REPO/pulls/$PR/reviews/$review/dismissals" -X PUT \
+              -f message="The PR changed while it was being checked." >/dev/null; then
+              echo "The PR changed during the check; approval dismissed."
+            else
+              echo "::error::The PR changed during the check and approval $review could not be dismissed. Dismiss it by hand."
+              exit 1
+            fi
+          fi

@@ -1,0 +1,61 @@
+version: "2"
+
+linters:
+  default: standard
+  enable:
+    - bodyclose
+    - errorlint
+    - gosec
+    - misspell
+    - nolintlint
+    - unconvert
+    - usestdlibvars
+  settings:
+    errcheck:
+      exclude-functions:
+        # Best-effort writes to stdout/stderr or a strings.Builder.
+        - fmt.Fprint
+        - fmt.Fprintf
+        - fmt.Fprintln
+        # Cleanup on paths that already return a more useful error.
+        - (*os.File).Close
+        - os.Remove
+    gosec:
+      excludes:
+        # TODO(PR 5c): export file/dir modes follow umask; drop these then.
+        - G301
+        - G302
+        - G306
+    nolintlint:
+      require-explanation: true
+      require-specific: true
+  exclusions:
+    rules:
+      # Each gosec rule is switched off only where the flagged pattern is
+      # intended, so it still applies to new code elsewhere.
+      - path: ^(cmd/deplexity|internal/auth)/
+        text: G204 # runs our own executable (helpers) and the browser the user chose
+        linters: [gosec]
+      - path: ^(cmd/deplexity|internal/auth|internal/export)/
+        text: (G304|G703) # reads paths under the export/config dirs the user chose
+        linters: [gosec]
+      - path: ^internal/(auth|models)/
+        text: G117 # the session file stores the token on purpose (0600, see cookies.go)
+        linters: [gosec]
+      - path: ^internal/client/
+        text: G404 # math/rand/v2 only jitters retry backoff
+        linters: [gosec]
+      # Tests create fixtures, fake servers and PTYs; their cleanup errors and
+      # unsafe/permission patterns are not production behaviour.
+      - path: _test\.go
+        linters:
+          - errcheck
+          - gosec
+
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0
+
+formatters:
+  enable:
+    - gofmt

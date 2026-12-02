@@ -66,7 +66,7 @@ func sessionInfo(raw *api.SessionResponse) *SessionInfo {
 }
 
 // ErrSessionRejected reports a session Perplexity does not accept.
-var ErrSessionRejected = errors.New("Perplexity rejected the session — please log in again")
+var ErrSessionRejected = errors.New("session rejected by Perplexity — please log in again")
 
 // ConfirmSession validates a freshly captured session and records the expiry
 // the server reports for it, unless that is already past (e.g. clock skew).

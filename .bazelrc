@@ -2,7 +2,6 @@
 
 # Build settings
 build --enable_bzlmod
-build --workspace_status_command=build/status.sh
 common --noenable_workspace
 
 # Test settings
@@ -38,3 +37,4 @@ test:ci --test_output=all
 
 # Release configuration: enable workspace stamping for version injection
 build:release --stamp
+build:release --workspace_status_command=build/status.sh

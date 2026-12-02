@@ -99,7 +99,7 @@ type Client struct {
 func New(session *models.SavedSession) (*Client, error) {
 	var cookies []*http.Cookie
 	for _, c := range session.Cookies {
-		cookies = append(cookies, &http.Cookie{
+		cookies = append(cookies, &http.Cookie{ //nolint:gosec // only formats the outgoing Cookie header; never sent as Set-Cookie
 			Name:     c.Name,
 			Value:    c.Value,
 			Domain:   c.Domain,
@@ -142,7 +142,7 @@ func (c *Client) SetDelay(d time.Duration) {
 // Get performs an authenticated GET request to the given API path and
 // decodes the JSON response into dest.
 func (c *Client) Get(ctx context.Context, path string, dest any) error {
-	resp, err := c.do(ctx, requestSpec{
+	resp, err := c.do(ctx, requestSpec{ //nolint:bodyclose // closed by the deferred drainAndClose below
 		label:    path,
 		adaptive: true,
 		newRequest: func(ctx context.Context) (*http.Request, error) {
@@ -173,7 +173,7 @@ func (c *Client) Post(ctx context.Context, path string, body, dest any) error {
 		}
 	}
 
-	resp, err := c.do(ctx, requestSpec{
+	resp, err := c.do(ctx, requestSpec{ //nolint:bodyclose // closed by the deferred drainAndClose below
 		label:    path,
 		adaptive: true,
 		newRequest: func(ctx context.Context) (*http.Request, error) {
@@ -228,7 +228,7 @@ func (c *Client) GetRawURL(ctx context.Context, rawURL string) ([]byte, error) {
 		return nil, fmt.Errorf("refusing to fetch non-https or hostless URL %s", label)
 	}
 
-	resp, err := c.do(ctx, requestSpec{
+	resp, err := c.do(ctx, requestSpec{ //nolint:bodyclose // closed by the deferred drainAndClose below
 		label: label,
 		// S3 rate limits are independent of Perplexity's and must not perturb
 		// its adaptive delay; pacing still applies so one client stays polite
@@ -410,7 +410,7 @@ func decodeJSON(label string, body io.Reader, dest any, limit int64) error {
 		return bodyReadError(label, limit, err)
 	}
 	var extra json.RawMessage
-	if err := decoder.Decode(&extra); err != io.EOF {
+	if err := decoder.Decode(&extra); !errors.Is(err, io.EOF) {
 		if err == nil {
 			err = errors.New("multiple JSON values")
 		}

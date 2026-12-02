@@ -121,12 +121,14 @@ type utlsConn struct {
 func (c *utlsConn) ConnectionState() tls.ConnectionState {
 	s := c.UConn.ConnectionState()
 	return tls.ConnectionState{
-		Version:                     s.Version,
-		HandshakeComplete:           s.HandshakeComplete,
-		DidResume:                   s.DidResume,
-		CipherSuite:                 s.CipherSuite,
-		NegotiatedProtocol:          s.NegotiatedProtocol,
-		NegotiatedProtocolIsMutual:  s.NegotiatedProtocolIsMutual,
+		Version:            s.Version,
+		HandshakeComplete:  s.HandshakeComplete,
+		DidResume:          s.DidResume,
+		CipherSuite:        s.CipherSuite,
+		NegotiatedProtocol: s.NegotiatedProtocol,
+		// crypto/tls documents this deprecated field as always true and still
+		// sets it; keep that so a stdlib check on it cannot drop HTTP/2.
+		NegotiatedProtocolIsMutual:  true, //nolint:staticcheck // deprecated but still set by crypto/tls
 		ServerName:                  s.ServerName,
 		PeerCertificates:            s.PeerCertificates,
 		VerifiedChains:              s.VerifiedChains,

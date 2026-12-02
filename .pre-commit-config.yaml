@@ -1,0 +1,72 @@
+# Run with prek (https://prek.j178.dev), a drop-in pre-commit replacement:
+#   prek install                                     # once, sets up the commit and push hooks
+#   prek run --all-files                             # commit hooks
+#   prek run --all-files --hook-stage pre-push       # push hooks (OSV-Scanner)
+# CI (the Pre-commit job) runs both. Hook revisions are pinned to commit SHAs
+# and updated by Renovate.
+default_install_hook_types: [pre-commit, pre-push]
+default_stages: [pre-commit]
+exclude: ^(CHANGELOG\.md|MODULE\.bazel\.lock)$
+
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: 3e8a8703264a2f4a69428a0aa4dcb512790b2c8c # frozen: v6.0.0
+    hooks:
+      - id: trailing-whitespace
+      - id: end-of-file-fixer
+      - id: mixed-line-ending
+        args: [--fix=lf]
+      - id: check-yaml
+      - id: check-json
+      - id: check-merge-conflict
+      - id: check-added-large-files
+        exclude: ^demo\.gif$
+
+  - repo: https://github.com/golangci/golangci-lint
+    rev: 25c5369a93aacb8cccea0d46e1569ca4a194564d # frozen: v2.15.0
+    hooks:
+      - id: golangci-lint-config-verify
+      - id: golangci-lint-full
+        args: [--fix=false]
+
+  - repo: https://github.com/rhysd/actionlint
+    rev: 914e7df21a07ef503a81201c76d2b11c789d3fca # frozen: v1.7.12
+    hooks:
+      - id: actionlint
+
+  - repo: https://github.com/zizmorcore/zizmor-pre-commit
+    rev: c7d31dc612dffdd4d3b2f2b88b9660d3ab057ee8 # frozen: v1.33.1
+    hooks:
+      - id: zizmor
+
+  # Needs network (osv.dev), so it runs on push, not on every commit. Call
+  # analysis is off: every known vulnerability fails, reachable or not.
+  # Exceptions go in osv-scanner.toml with a reason and an expiry date.
+  - repo: https://github.com/google/osv-scanner
+    rev: 02f96a40691c2d155fdda799af436e111231e365 # frozen: v2.7.1
+    hooks:
+      - id: osv-scanner
+        stages: [pre-push]
+        args:
+          - scan
+          - source
+          - --format=vertical
+          - --recursive
+          - --verbosity=error
+          - --no-call-analysis=go
+          - .
+
+  - repo: local
+    hooks:
+      - id: go-mod-tidy
+        name: go mod tidy is clean
+        language: system
+        entry: go mod tidy -diff
+        files: (^|/)go\.(mod|sum)$|\.go$
+        pass_filenames: false
+      - id: gazelle
+        name: BUILD files match gazelle
+        language: system
+        entry: bazel run //:gazelle -- -mode=diff
+        files: \.go$|BUILD\.bazel$|go\.mod$
+        pass_filenames: false

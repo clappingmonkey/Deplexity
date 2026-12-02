@@ -125,15 +125,15 @@ func (e *PDFExporter) WritePDFFingerprint(thread *models.Thread, fingerprint str
 	tmpPath := tmp.Name()
 	defer os.Remove(tmpPath)
 	if _, err := tmp.WriteString(fingerprint + "\n"); err != nil {
-		tmp.Close()
+		_ = tmp.Close()
 		return fail("write", err)
 	}
 	if err := tmp.Sync(); err != nil {
-		tmp.Close()
+		_ = tmp.Close()
 		return fail("flush", err)
 	}
 	if err := tmp.Chmod(0644); err != nil {
-		tmp.Close()
+		_ = tmp.Close()
 		return fail("set permissions on", err)
 	}
 	if err := tmp.Close(); err != nil {

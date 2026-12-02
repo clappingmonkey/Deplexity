@@ -86,7 +86,7 @@ func restoreTerminalLocked() {
 // can be shown. It returns as soon as ctx ends, restoring the terminal first.
 func readHiddenToken(ctx context.Context, r io.Reader, w io.Writer, hide func() (func() error, error)) (string, error) {
 	if err := hideTerminal(hide); err != nil {
-		return "", fmt.Errorf("could not hide terminal input (%v); pipe the token in instead", err)
+		return "", fmt.Errorf("could not hide terminal input (%w); pipe the token in instead", err)
 	}
 	defer restoreTerminal()
 	fmt.Fprint(w, "Paste the session token and press Enter (input is hidden): ")

@@ -38,7 +38,7 @@ func killProfileProcesses(m profileMatcher, deadline time.Time) int {
 	if err != nil {
 		return 0
 	}
-	uid := uint32(os.Geteuid())
+	uid := uint32(os.Geteuid()) //nolint:gosec // uid_t is a uint32 on darwin, so the euid always fits
 	var n int
 	for i := range procs {
 		if time.Now().After(deadline) {

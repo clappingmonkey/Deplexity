@@ -5,18 +5,31 @@ on:
     - cron: '0 */6 * * *'
   workflow_dispatch: {}
 
+concurrency:
+  group: renovate
+  cancel-in-progress: false
+
+permissions: {}
+
 jobs:
   renovate:
+    name: Renovate
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
+      # The Renovate app is installed with only the permissions Renovate
+      # needs, so the token is not narrowed further here.
       - name: Generate token
         id: token
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0 # zizmor: ignore[github-app]
         with:
           app-id: ${{ secrets.RENOVATE_APP_ID }}
           private-key: ${{ secrets.RENOVATE_APP_PRIVATE_KEY }}
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - uses: renovatebot/github-action@6ade2f452bcca36cb9f578a9ca21cb1f16894fa5 # v48.0.1
         with:

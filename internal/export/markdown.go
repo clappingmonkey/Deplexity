@@ -36,18 +36,18 @@ func writeThreadMarkdown(dir string, thread *models.Thread) error {
 	if title == "" {
 		title = "Untitled Thread"
 	}
-	sb.WriteString(fmt.Sprintf("# %s\n\n", markdownText(title)))
+	fmt.Fprintf(&sb, "# %s\n\n", markdownText(title))
 
 	// Metadata
-	sb.WriteString(fmt.Sprintf("- **Thread ID:** %s\n", thread.UUID))
+	fmt.Fprintf(&sb, "- **Thread ID:** %s\n", thread.UUID)
 	if !thread.CreatedAt.IsZero() {
-		sb.WriteString(fmt.Sprintf("- **Created:** %s\n", thread.CreatedAt.UTC().Format("2006-01-02 15:04:05 UTC")))
+		fmt.Fprintf(&sb, "- **Created:** %s\n", thread.CreatedAt.UTC().Format("2006-01-02 15:04:05 UTC"))
 	}
 	if !thread.UpdatedAt.IsZero() {
-		sb.WriteString(fmt.Sprintf("- **Updated:** %s\n", thread.UpdatedAt.UTC().Format("2006-01-02 15:04:05 UTC")))
+		fmt.Fprintf(&sb, "- **Updated:** %s\n", thread.UpdatedAt.UTC().Format("2006-01-02 15:04:05 UTC"))
 	}
 	if thread.SpaceUUID != "" {
-		sb.WriteString(fmt.Sprintf("- **Space:** %s\n", thread.SpaceUUID))
+		fmt.Fprintf(&sb, "- **Space:** %s\n", thread.SpaceUUID)
 	}
 	sb.WriteString("\n---\n\n")
 
@@ -58,10 +58,10 @@ func writeThreadMarkdown(dir string, thread *models.Thread) error {
 		}
 
 		// Question
-		sb.WriteString(fmt.Sprintf("## Q: %s\n\n", entry.Query))
+		fmt.Fprintf(&sb, "## Q: %s\n\n", entry.Query)
 
 		// Answer
-		sb.WriteString(fmt.Sprintf("%s\n\n", entry.Answer))
+		fmt.Fprintf(&sb, "%s\n\n", entry.Answer)
 
 		// Sources
 		if len(entry.Sources) > 0 {
@@ -71,9 +71,9 @@ func writeThreadMarkdown(dir string, thread *models.Thread) error {
 				if title == "" {
 					title = source.URL
 				}
-				sb.WriteString(fmt.Sprintf("%d. %s", j+1, markdownLink(title, source.URL)))
+				fmt.Fprintf(&sb, "%d. %s", j+1, markdownLink(title, source.URL))
 				if source.Snippet != "" {
-					sb.WriteString(fmt.Sprintf(" — %s", markdownText(source.Snippet)))
+					fmt.Fprintf(&sb, " — %s", markdownText(source.Snippet))
 				}
 				sb.WriteString("\n")
 			}
@@ -82,7 +82,7 @@ func writeThreadMarkdown(dir string, thread *models.Thread) error {
 
 		// Model info
 		if entry.Model != "" {
-			sb.WriteString(fmt.Sprintf("*Model: %s*\n\n", entry.Model))
+			fmt.Fprintf(&sb, "*Model: %s*\n\n", entry.Model)
 		}
 	}
 
@@ -106,36 +106,36 @@ func (e *MarkdownExporter) ExportSpaces(ctx context.Context, spaces []models.Spa
 	spaceDirs := spaceDirNames(spaces)
 
 	for spaceIndex, space := range spaces {
-		sb.WriteString(fmt.Sprintf("## %s\n\n", markdownText(space.Name)))
+		fmt.Fprintf(&sb, "## %s\n\n", markdownText(space.Name))
 		if space.Description != "" {
-			sb.WriteString(fmt.Sprintf("%s\n\n", space.Description))
+			fmt.Fprintf(&sb, "%s\n\n", space.Description)
 		}
 		if space.Instructions != "" {
 			sb.WriteString("**AI Instructions:**\n\n")
 			sb.WriteString(blockquote(space.Instructions))
 			sb.WriteString("\n")
 		}
-		sb.WriteString(fmt.Sprintf("- **UUID:** %s\n", space.UUID))
+		fmt.Fprintf(&sb, "- **UUID:** %s\n", space.UUID)
 		if space.CreatedAt != nil {
-			sb.WriteString(fmt.Sprintf("- **Created:** %s\n", space.CreatedAt.UTC().Format("2006-01-02 15:04:05 UTC")))
+			fmt.Fprintf(&sb, "- **Created:** %s\n", space.CreatedAt.UTC().Format("2006-01-02 15:04:05 UTC"))
 		}
 		if len(space.ThreadUUIDs) > 0 {
-			sb.WriteString(fmt.Sprintf("- **Threads:** %d\n", len(space.ThreadUUIDs)))
+			fmt.Fprintf(&sb, "- **Threads:** %d\n", len(space.ThreadUUIDs))
 		}
 
 		if len(space.SuggestedQueries) > 0 {
 			sb.WriteString("\n**Suggested Queries:**\n\n")
 			for _, q := range space.SuggestedQueries {
-				sb.WriteString(fmt.Sprintf("- %s\n", q))
+				fmt.Fprintf(&sb, "- %s\n", q)
 			}
 		}
 
 		if len(space.Primers) > 0 {
 			sb.WriteString("\n**Primers:**\n\n")
 			for _, p := range space.Primers {
-				sb.WriteString(fmt.Sprintf("- *%s*\n", p.PrimerType))
+				fmt.Fprintf(&sb, "- *%s*\n", p.PrimerType)
 				for _, q := range p.Queries {
-					sb.WriteString(fmt.Sprintf("  - %s\n", q))
+					fmt.Fprintf(&sb, "  - %s\n", q)
 				}
 			}
 		}
@@ -151,10 +151,10 @@ func (e *MarkdownExporter) ExportSpaces(ctx context.Context, spaces []models.Spa
 					link := path.Join(spaceDirs[spaceIndex], "skills", filenames[i])
 					sb.WriteString("- " + markdownLink(sk.Name, link))
 				} else {
-					sb.WriteString(fmt.Sprintf("- %s", markdownText(sk.Name)))
+					fmt.Fprintf(&sb, "- %s", markdownText(sk.Name))
 				}
 				if sk.Description != "" {
-					sb.WriteString(fmt.Sprintf(" — %s", sk.Description))
+					fmt.Fprintf(&sb, " — %s", sk.Description)
 				}
 				sb.WriteString("\n")
 			}
@@ -235,12 +235,12 @@ func (e *MarkdownExporter) ExportUser(user *models.User) error {
 
 	var sb strings.Builder
 	sb.WriteString("# Perplexity Profile\n\n")
-	sb.WriteString(fmt.Sprintf("- **Name:** %s\n", markdownText(user.Name)))
-	sb.WriteString(fmt.Sprintf("- **Email:** %s\n", user.Email))
+	fmt.Fprintf(&sb, "- **Name:** %s\n", markdownText(user.Name))
+	fmt.Fprintf(&sb, "- **Email:** %s\n", user.Email)
 	if user.Subscription != "" {
-		sb.WriteString(fmt.Sprintf("- **Subscription:** %s\n", user.Subscription))
+		fmt.Fprintf(&sb, "- **Subscription:** %s\n", user.Subscription)
 	}
-	sb.WriteString(fmt.Sprintf("- **User ID:** %s\n", user.ID))
+	fmt.Fprintf(&sb, "- **User ID:** %s\n", user.ID)
 
 	path := filepath.Join(dir, "user.md")
 	if err := writeBytes(path, []byte(sb.String())); err != nil {
@@ -284,10 +284,10 @@ func (e *MarkdownExporter) ExportAccount(account *models.Account) error {
 				link := path.Join("skills", filenames[i])
 				sb.WriteString("- " + markdownLink(sk.Name, link))
 			} else {
-				sb.WriteString(fmt.Sprintf("- %s", markdownText(sk.Name)))
+				fmt.Fprintf(&sb, "- %s", markdownText(sk.Name))
 			}
 			if sk.Description != "" {
-				sb.WriteString(fmt.Sprintf(" — %s", sk.Description))
+				fmt.Fprintf(&sb, " — %s", sk.Description)
 			}
 			sb.WriteString("\n")
 		}

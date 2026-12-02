@@ -1,0 +1,11 @@
+# OSV-Scanner configuration (https://google.github.io/osv-scanner/configuration/).
+
+# go.mod pins the exact toolchain (go 1.27.4) and Bazel builds with that SDK
+# (go_sdk.from_file), so the go directive is the shipped standard library.
+ScanGoModVersion = true
+
+# To ignore a vulnerability, add an entry with a reason and an expiry date:
+# [[IgnoredVulns]]
+# id = "GO-0000-0000"
+# effectiveUntil = 2027-01-31
+# reason = "Why it does not apply"
