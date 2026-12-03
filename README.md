@@ -39,6 +39,11 @@ bazel build //cmd/deplexity
 ### Pre-built binaries
 
 Download from [Releases](https://github.com/clappingmonkey/deplexity/releases).
+Each release has a `checksums.txt` and a signed build provenance attestation. To check that a binary was built by this repository's release workflow:
+
+```bash
+gh attestation verify deplexity-darwin-arm64 --repo clappingmonkey/Deplexity
+```
 
 ---
 

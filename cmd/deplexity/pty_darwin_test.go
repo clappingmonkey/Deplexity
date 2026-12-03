@@ -24,7 +24,7 @@ func openPTY(t *testing.T) (controller, tty *os.File) {
 		}
 	}
 	var name [128]byte
-	if _, _, errno := unix.Syscall(unix.SYS_IOCTL, fd, unix.TIOCPTYGNAME, uintptr(unsafe.Pointer(&name[0]))); errno != 0 {
+	if _, _, errno := unix.Syscall(unix.SYS_IOCTL, fd, unix.TIOCPTYGNAME, uintptr(unsafe.Pointer(&name[0]))); errno != 0 { //nolint:staticcheck // x/sys has no libSystem wrapper for TIOCPTYGNAME
 		controller.Close()
 		t.Fatalf("TIOCPTYGNAME: %v", errno)
 	}

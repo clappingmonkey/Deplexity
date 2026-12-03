@@ -23,8 +23,11 @@ bazel run //:gazelle
 
 # Update deps after editing go.mod
 go mod tidy
-bazel run //:gazelle-update-repos
+bazel mod tidy      # updates use_repo in MODULE.bazel
 bazel run //:gazelle
+
+# Lint (same hooks CI runs; `prek install` once to run them on commit)
+prek run --all-files
 ```
 
 Binary entrypoint: `cmd/deplexity/main.go`. Version/buildTime stamped via `x_defs` in Bazel (or `-ldflags` for plain `go build`).
@@ -85,9 +88,8 @@ All endpoints are reverse-engineered from browser DevTools (May 2026, API versio
 | GET | `/rest/skills/{id}?view_scope=individual` | Skill detail incl. pre-signed S3 `file_url` for the SKILL.md body |
 | GET | `/api/user` | User profile |
 | GET | `/api/auth/session` | Session info + expiry |
-| GET | `/rest/user/settings` | Limits, quotas, connector config |
-| GET | `/rest/rate-limit/all` | Rate limits per model |
-| POST | `/rest/files/list` | Uploaded files (not yet implemented) |
+
+Known but not used: `GET /rest/user/settings` (limits, quotas, connector config), `GET /rest/rate-limit/all` (rate limits per model), `POST /rest/files/list` (uploaded files).
 
 ### Thread Content Structure
 
@@ -115,11 +117,14 @@ Use `--refresh` to force re-fetching the thread index. It does not imply `--forc
 - Signal handling: the first Ctrl+C or SIGTERM cancels the context (graceful stop after current operation); the second force-quits. `interruptContext` in `main.go` keeps its `signal.Notify` channel registered after the first signal and handles the second itself (`handleInterrupts` → `forceQuit`): it calls `signal.Stop` and re-raises the signal, falling back to `os.Exit(128+n)` when the inherited handling ignores it. Do not rely on restoring the default handler instead: a process started with SIGTERM ignored (Bazel's test runner does this, so do `nohup` and some supervisors) would then drop the second signal. The message is written in its own goroutine so a blocked stderr cannot delay cancel or force quit. Do not reintroduce `signal.NotifyContext`: its registration swallows the second signal. `TestSecondInterruptForceQuits` and `TestSignalBurstForceQuits` lock this in with a subprocess; they accept either death by the signal or exit 128+n.
 - PDF sources rendered as numbered list `"N. Title (domain)"` — avoids gpdf hang on long unbreakable URLs (S3 pre-signed URLs up to 1600 chars). Previous table layout caused infinite loops in gpdf's word-wrap.
 - Multi-threaded PDF export: `--pdf-workers` flag (default: `runtime.NumCPU()`). Each worker launches an isolated Deplexity helper subprocess that creates its own `gpdf.Document`. `--pdf-timeout` defaults to 30 minutes per thread (`0` disables); timeout errors identify the thread, terminate its helper, leave any existing canonical PDF unchanged, cancel remaining PDF work, and exit non-zero. Space PDFs copy the successfully rendered canonical thread PDF instead of invoking gpdf again.
-- PDF fingerprints: bump `pdfLayoutVersion` in `internal/export/pdf_fingerprint.go` whenever `GenerateThreadPDF` layout, styling, fonts, or metadata change. Otherwise existing PDFs keep looking up to date and are never re-rendered. A field newly shown in the PDF must be added to `pdfRenderInput`, which `GenerateThreadPDF` renders from, so the fingerprint picks it up. The gpdf version comes from the `gpdf.Version` constant, not `debug.ReadBuildInfo()`, because rules_go 0.60 does not embed dependency versions in build info.
+- PDF fingerprints: bump `pdfLayoutVersion` in `internal/export/pdf_fingerprint.go` whenever `GenerateThreadPDF` layout, styling, fonts, or metadata change. Otherwise existing PDFs keep looking up to date and are never re-rendered. A field newly shown in the PDF must be added to `pdfRenderInput`, which `GenerateThreadPDF` renders from, so the fingerprint picks it up. The gpdf version comes from the `gpdf.Version` constant, not `debug.ReadBuildInfo()`, because rules_go does not embed dependency versions in build info.
 - Concurrent exports into the same output directory are unsupported (no cross-process lock). Besides `thread_index.json`/`manifest.json`, two runs can interleave remove-fingerprint → publish-PDF → write-fingerprint and leave a PDF paired with the other run's fingerprint. This is documented in the README; add a directory lock before claiming support.
 
 ## Pull Requests
 
+- CI (`.github/workflows/test.yaml`) runs PR Title, Bazel tests and build (`CI / Test`, `CI / Build`) and one **Pre-commit** job that runs every prek hook: the commit stage (whitespace/YAML/JSON checks, golangci-lint, actionlint, zizmor, `go mod tidy -diff`, gazelle) and the push stage (OSV-Scanner). `prek install` sets up both git hooks; run `prek run --all-files` and `prek run --all-files --hook-stage pre-push` before pushing. OSV-Scanner runs with `--no-call-analysis=go`, so every known vulnerability in `go.mod` dependencies or the Go standard library fails, reachable or not (`osv-scanner.toml` sets `ScanGoModVersion`, valid because `go.mod` pins the exact toolchain Bazel builds with). Ignore a finding only via `[[IgnoredVulns]]` in `osv-scanner.toml` with a reason and `effectiveUntil`. `.github/workflows/osv-scanner.yaml` runs the same policy on pushes to `main` and weekly and uploads SARIF to code scanning. Workflows start from `permissions: {}` and grant per job; checkouts use `persist-credentials: false`. Lint exceptions live in `.golangci.yml` with a reason each.
+- Releases attest build provenance for every binary (`actions/attest`) and upload with `gh release upload`.
+- Renovate waits 3 days after a release (`minimumReleaseAge`) and only opens PRs once that passes (`internalChecksFilter: strict`). `renovate-approve.yaml` approves only PRs authored by `renovate-boto[bot]` from this repository, labelled `automerge` and not `major` (rechecked live), only when every label change was made by Renovate and every commit is a GitHub-signed commit authored by Renovate. Runs are serialized per PR. Checks run against the event's head SHA and the approval is pinned to it (`commit_id`); only the approver's own review counts as already approved; if the PR moves meanwhile the approval is dismissed, and a failed dismissal fails the job (the `main` ruleset also dismisses stale approvals on push). Bazel registry updates have no release dates, so they use `minimumReleaseAgeBehaviour: timestamp-optional`.
 - **PR titles must follow Conventional Commits** (`type: subject` or `type(scope): subject`, e.g. `feat: skip re-rendering unchanged PDFs`). This overrides any generic guidance to use plain, prefix-free PR titles.
 - Enforced by the `PR Title (Conventional Commits)` job in `.github/workflows/test.yaml` (`amannn/action-semantic-pull-request`, default config). Allowed types: `feat`, `fix`, `docs`, `style`, `refactor`, `perf`, `test`, `build`, `ci`, `chore`, `revert`.
 - Why it matters: the repo allows **squash merges only**, so the PR title becomes the commit on `main` that release-please reads to choose the version bump and changelog entry (`feat` → minor, `fix` → patch, `!`/`BREAKING CHANGE` → major). Do not edit `CHANGELOG.md` by hand.
@@ -130,7 +135,7 @@ Use `--refresh` to force re-fetching the thread index. It does not imply `--forc
 
 - Bazel 9.1+ required (see `.bazelversion`)
 - Uses bzlmod exclusively (no WORKSPACE file)
-- `rules_go` 0.60.0, `gazelle` 0.42.0
+- `rules_go` 0.65.0, `gazelle` 0.54.0 (see `MODULE.bazel`)
 - Run `bazel run //:gazelle` after adding/removing Go files
 - Stamping: `bazel build //cmd/deplexity --config=release` injects git tag + build timestamp
 - Cross-compilation platforms defined in `build/platforms/BUILD.bazel`

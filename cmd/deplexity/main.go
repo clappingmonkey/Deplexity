@@ -1037,7 +1037,7 @@ func renderPDFIsolated(ctx context.Context, timeout time.Duration, thread *model
 	cmd.Stderr = &stderr
 	runErr := cmd.Run()
 	if runErr != nil {
-		staging.Close()
+		_ = staging.Close()
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -1051,7 +1051,7 @@ func renderPDFIsolated(ctx context.Context, timeout time.Duration, thread *model
 		return fmt.Errorf("render PDF for thread %q (%s): %w", thread.Title, thread.UUID, runErr)
 	}
 	if err := staging.Sync(); err != nil {
-		staging.Close()
+		_ = staging.Close()
 		return fmt.Errorf("could not flush PDF staging file: %w", err)
 	}
 	if err := staging.Close(); err != nil {

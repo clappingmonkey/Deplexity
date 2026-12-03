@@ -529,7 +529,7 @@ func TestTailBufferKeepsLastBytes(t *testing.T) {
 }
 
 func TestBrowserExitedError(t *testing.T) {
-	if err := browserExitedError("  \n"); err != errBrowserExited {
+	if err := browserExitedError("  \n"); !errors.Is(err, errBrowserExited) {
 		t.Errorf("empty output: got %v, want errBrowserExited", err)
 	}
 	err := browserExitedError("crash\xff here\n")

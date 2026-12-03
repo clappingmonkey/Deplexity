@@ -423,11 +423,11 @@ func writeFileAtomic(ctx context.Context, path string, write func(io.Writer) err
 	}()
 
 	if err := write(tmp); err != nil {
-		tmp.Close()
+		_ = tmp.Close()
 		return fmt.Errorf("could not write %s: %w", path, err)
 	}
 	if err := tmp.Sync(); err != nil {
-		tmp.Close()
+		_ = tmp.Close()
 		return fmt.Errorf("could not flush %s: %w", path, err)
 	}
 	if err := tmp.Close(); err != nil {

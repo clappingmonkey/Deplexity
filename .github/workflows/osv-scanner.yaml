@@ -1,0 +1,34 @@
+name: OSV-Scanner
+
+# Fails on any known vulnerability in go.mod dependencies or in the Go
+# standard library version from go.mod (see osv-scanner.toml); call analysis
+# is off, so unreachable findings fail too. Pull requests are scanned by the
+# osv-scanner hook in the Pre-commit job; this workflow fills the Security tab
+# from main and the weekly run catches vulnerabilities disclosed after merge.
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch: {}
+
+concurrency:
+  group: osv-scanner-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions: {}
+
+jobs:
+  scan:
+    name: OSV-Scanner
+    permissions:
+      # Needed by the reusable workflow to upload SARIF to code scanning.
+      actions: read
+      contents: read
+      security-events: write
+    uses: google/osv-scanner-action/.github/workflows/osv-scanner-reusable.yml@32d3cd482bdadfb38b186c0ad1b031902d55d932 # v2.7.1
+    with:
+      scan-args: |-
+        --no-call-analysis=go
+        -r
+        ./

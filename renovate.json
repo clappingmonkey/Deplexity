@@ -8,7 +8,12 @@
   "bazel-module": {
     "enabled": true
   },
+  "pre-commit": {
+    "enabled": true
+  },
   "postUpdateOptions": ["gomodTidy"],
+  "minimumReleaseAge": "3 days",
+  "internalChecksFilter": "strict",
   "automergeType": "pr",
   "platformAutomerge": true,
   "packageRules": [
@@ -37,6 +42,11 @@
     {
       "matchManagers": ["bazel-module"],
       "addLabels": ["bazel"]
+    },
+    {
+      "description": "The Bazel registry has no release dates; without this the release-age wait would hold Bazel updates forever",
+      "matchDatasources": ["bazel"],
+      "minimumReleaseAgeBehaviour": "timestamp-optional"
     }
   ],
   "schedule": ["at any time"]

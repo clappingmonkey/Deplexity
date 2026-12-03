@@ -5,8 +5,6 @@ import (
 	"errors"
 	"strings"
 	"testing"
-
-	"github.com/clappingmonkey/deplexity/internal/models"
 )
 
 func TestListSpaceSkillsOmitsCollectionUUIDWhenEmpty(t *testing.T) {
@@ -160,7 +158,6 @@ func TestGetAccountWrapsGlobalSkills(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetAccount: %v", err)
 	}
-	var _ *models.Account = account // GetAccount must return *models.Account
 	if account == nil {
 		t.Fatal("account is nil")
 	}

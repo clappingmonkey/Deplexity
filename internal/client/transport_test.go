@@ -91,7 +91,11 @@ func TestChromeTransportReusesConnections(t *testing.T) {
 func TestChromeTransportRejectsNonHTTPS(t *testing.T) {
 	tr := newChromeTransport()
 	req, _ := http.NewRequest(http.MethodGet, "http://example.test/", nil)
-	if _, err := tr.RoundTrip(req); !errors.Is(err, errInsecureScheme) {
+	resp, err := tr.RoundTrip(req)
+	if resp != nil {
+		resp.Body.Close()
+	}
+	if !errors.Is(err, errInsecureScheme) {
 		t.Fatalf("RoundTrip error = %v, want errInsecureScheme", err)
 	}
 }
@@ -199,7 +203,9 @@ func TestChromeTransportHandshakeTimeout(t *testing.T) {
 	req, _ := http.NewRequest(http.MethodGet, "https://"+ln.Addr().String()+"/", nil)
 
 	start := time.Now()
-	if _, err := tr.RoundTrip(req); err == nil {
+	resp, err := tr.RoundTrip(req)
+	if err == nil {
+		resp.Body.Close()
 		t.Fatal("RoundTrip succeeded against a silent server")
 	}
 	if elapsed := time.Since(start); elapsed > 5*time.Second {
