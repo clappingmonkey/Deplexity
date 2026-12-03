@@ -56,6 +56,13 @@ jobs:
         with:
           chrome-version: stable
 
+      # Ubuntu 24.04's AppArmor blocks the user namespaces Chrome's sandbox
+      # needs for a browser outside /opt/google. Allow them instead of
+      # running Chrome with --no-sandbox.
+      - name: Allow Chrome sandbox
+        if: runner.os == 'Linux'
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
       - name: Test
         shell: bash
         env:

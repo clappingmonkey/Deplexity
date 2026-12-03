@@ -38,9 +38,20 @@ func fakePerplexity(t *testing.T, handler http.HandlerFunc) map[string]string {
 		t.Fatal(err)
 	}
 	spki := sha256.Sum256(srv.Certificate().RawSubjectPublicKeyInfo)
+	logFile := filepath.Join(t.TempDir(), "chrome.log")
+	t.Cleanup(func() {
+		if t.Failed() {
+			if data, err := os.ReadFile(logFile); err == nil {
+				t.Logf("browser log:\n%s", data)
+			}
+		}
+	})
 	return map[string]string{
 		"host-resolver-rules":                 "MAP www.perplexity.ai 127.0.0.1:" + port,
 		"ignore-certificate-errors-spki-list": base64.StdEncoding.EncodeToString(spki[:]),
+		// Chrome's own log, shown when a test fails.
+		"enable-logging": "",
+		"log-file":       logFile,
 	}
 }
 
