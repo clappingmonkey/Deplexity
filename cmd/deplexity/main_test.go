@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -1775,8 +1776,8 @@ func TestFetchThreadDetailsKeepsCacheWhenSlugsShareDirectory(t *testing.T) {
 // When the old copy cannot be removed, the index must still point at the new
 // checkpoint, so a retry does not resume the older one.
 func TestFetchThreadDetailsDropFailureKeepsNewCacheSlug(t *testing.T) {
-	if os.Geteuid() == 0 {
-		t.Skip("root ignores directory permissions")
+	if os.Geteuid() == 0 || runtime.GOOS == "windows" {
+		t.Skip("needs Unix directory permissions (not root, not Windows)")
 	}
 	dir := t.TempDir()
 	jsonExp := &export.JSONExporter{OutputDir: dir}

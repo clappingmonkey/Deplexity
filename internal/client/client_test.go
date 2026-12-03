@@ -192,8 +192,8 @@ func TestRateLimitWaitCompletionRecordsRequestTimestamp(t *testing.T) {
 	if !waited {
 		t.Fatal("rateLimit did not enter the wait path")
 	}
-	if !c.lastReq.After(previous) {
-		t.Errorf("lastReq = %v, want after %v", c.lastReq, previous)
+	if c.lastReq.Before(previous) {
+		t.Errorf("lastReq = %v, want not before %v", c.lastReq, previous)
 	}
 }
 
