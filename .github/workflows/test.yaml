@@ -29,6 +29,52 @@ jobs:
       run-tests: true
       run-build: true
 
+  # Every Go test on each shipped OS, including the browser login tests
+  # against a real Chrome (internal/auth/browser_e2e_test.go).
+  go-test:
+    name: Go tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Setup Chrome
+        id: chrome
+        uses: browser-actions/setup-chrome@48ad923757ca74d66703209fe939badbdf80f2f4 # v2.2.0
+        with:
+          chrome-version: stable
+
+      - name: Test
+        shell: bash
+        env:
+          DEPLEXITY_TEST_BROWSER: ${{ steps.chrome.outputs.chrome-path }}
+        run: go test -race -count=1 ./...
+
+  # One stable name for the required check, whatever the matrix becomes.
+  go-tests:
+    name: Go tests
+    if: ${{ always() }}
+    needs: go-test
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: All OS passed
+        env:
+          RESULT: ${{ needs.go-test.result }}
+        run: test "$RESULT" = success
+
   pre-commit:
     name: Pre-commit
     runs-on: ubuntu-latest
