@@ -50,8 +50,13 @@ jobs:
           go-version-file: go.mod
           cache: false
 
+      # Real-browser login tests run on Linux only. Hosted macOS runners
+      # cannot start full Chrome, and Windows' tool-cache copy fails Chrome's
+      # sandbox. macOS and Windows still run every other test; the login
+      # cleanup code is covered there by the fake-helper tests.
       - name: Setup Chrome
         id: chrome
+        if: runner.os == 'Linux'
         uses: browser-actions/setup-chrome@48ad923757ca74d66703209fe939badbdf80f2f4 # v2.2.0
         with:
           chrome-version: stable
