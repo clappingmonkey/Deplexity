@@ -11,9 +11,10 @@ on:
 
 permissions: {}
 
+# Per ref, and never cancelled: a manual run must not cancel the weekly one.
 concurrency:
-  group: browser-e2e
-  cancel-in-progress: true
+  group: browser-e2e-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   e2e:
@@ -46,7 +47,46 @@ jobs:
           CHROME: ${{ steps.chrome.outputs.chrome-path }}
         run: '"$CHROME" --version'
 
+      # Fails if no browser test ran or any was skipped, so a rename or an
+      # empty path cannot turn this green.
       - name: Browser login tests
+        shell: bash
         env:
           DEPLEXITY_TEST_BROWSER: ${{ steps.chrome.outputs.chrome-path }}
-        run: go test -race -count=1 -run 'E2E' -v ./internal/auth/
+        run: |
+          go test -race -count=1 -run 'E2E' -v ./internal/auth/ | tee e2e.out
+          if grep -q -- '--- SKIP: TestBrowserLoginE2E' e2e.out; then
+            echo "::error::browser login tests were skipped"
+            exit 1
+          fi
+          if ! grep -q -- '--- PASS: TestBrowserLoginE2E' e2e.out; then
+            echo "::error::no browser login test ran"
+            exit 1
+          fi
+
+  # Scheduled runs have no PR to show a red check on, so open (or comment
+  # on) an issue instead of relying on the cron author's email.
+  report:
+    name: Report failure
+    needs: e2e
+    if: ${{ failure() && github.event_name == 'schedule' }}
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - name: Open or update issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          title="Weekly browser login test failed"
+          body="The weekly run against the latest stable Chrome failed: $RUN_URL"
+          number=$(gh issue list --state open --search "\"$title\" in:title" --json number,title \
+            --jq "map(select(.title == \"$title\")) | first | .number // empty")
+          if [ -n "$number" ]; then
+            gh issue comment "$number" --body "$body"
+          else
+            gh issue create --title "$title" --body "$body"
+          fi

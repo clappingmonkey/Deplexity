@@ -176,7 +176,8 @@ func TestRateLimitCancellationPreservesLastRequest(t *testing.T) {
 }
 
 func TestRateLimitWaitCompletionRecordsRequestTimestamp(t *testing.T) {
-	previous := time.Now()
+	// In the past, so a coarse clock (Windows) still sees the update as later.
+	previous := time.Now().Add(-time.Second)
 	waited := false
 	c := &Client{
 		delay:   time.Hour,
@@ -192,8 +193,8 @@ func TestRateLimitWaitCompletionRecordsRequestTimestamp(t *testing.T) {
 	if !waited {
 		t.Fatal("rateLimit did not enter the wait path")
 	}
-	if c.lastReq.Before(previous) {
-		t.Errorf("lastReq = %v, want not before %v", c.lastReq, previous)
+	if !c.lastReq.After(previous) {
+		t.Errorf("lastReq = %v, want after %v", c.lastReq, previous)
 	}
 }
 

@@ -40,11 +40,19 @@ func fakePerplexity(t *testing.T, handler http.HandlerFunc) map[string]string {
 	spki := sha256.Sum256(srv.Certificate().RawSubjectPublicKeyInfo)
 	logFile := filepath.Join(t.TempDir(), "chrome.log")
 	t.Cleanup(func() {
-		if t.Failed() {
-			if data, err := os.ReadFile(logFile); err == nil {
-				t.Logf("browser log:\n%s", data)
-			}
+		if !t.Failed() {
+			return
 		}
+		data, err := os.ReadFile(logFile)
+		if err != nil {
+			t.Logf("browser log unavailable: %v", err)
+			return
+		}
+		const maxLog = 16 << 10
+		if len(data) > maxLog {
+			data = data[len(data)-maxLog:]
+		}
+		t.Logf("browser log (last %d bytes):\n%s", len(data), data)
 	})
 	return map[string]string{
 		"host-resolver-rules":                 "MAP www.perplexity.ai 127.0.0.1:" + port,
