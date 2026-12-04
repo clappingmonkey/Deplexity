@@ -68,12 +68,68 @@ jobs:
       id-token: write # sign the provenance attestation
       attestations: write # store the attestation
       artifact-metadata: write # link the attestation to the release
+    outputs:
+      binaries: ${{ steps.binaries.outputs.list }}
     steps:
       - name: Download artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: dist-${{ needs.release-please.outputs.tag_name }}
           path: dist
+
+      - name: Install Syft
+        uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        id: syft
+        with:
+          syft-version: v1.57.2
+
+      # One CycloneDX SBOM per binary, read from the Go build info that the
+      # binary itself records. The provenance attestation below covers them.
+      - name: Generate SBOMs
+        env:
+          SYFT: ${{ steps.syft.outputs.cmd }}
+        # Fails unless every SBOM lists the Go standard library and at least
+        # one versioned module, so an unreadable binary is never attested
+        # with an empty inventory.
+        run: |
+          found=0
+          for bin in dist/deplexity-*; do
+            case "$bin" in *.cdx.json) continue ;; esac
+            found=1
+            sbom="$bin.cdx.json"
+            "$SYFT" scan "file:$bin" --quiet -o "cyclonedx-json=$sbom"
+            jq -e '
+              ([.components[]? | select(.name == "stdlib" and (.version // "") != "")] | length) > 0
+              and ([.components[]? | select(.name != "stdlib" and (.purl // "" | startswith("pkg:golang/")) and (.version // "") != "")] | length) > 0
+            ' "$sbom" > /dev/null || { echo "::error::$sbom has no Go modules"; exit 1; }
+          done
+          test "$found" = 1 || { echo "::error::no binaries in dist"; exit 1; }
+          ls dist/*.cdx.json
+
+      # checksums.txt is the manifest of every uploaded asset, so add the SBOMs
+      # before it is attested.
+      - name: Add SBOM checksums
+        working-directory: dist
+        run: |
+          sha256sum -- *.cdx.json >> checksums.txt
+          cat checksums.txt
+
+      - name: List binaries
+        id: binaries
+        working-directory: dist
+        run: |
+          printf 'list=%s\n' "$(printf '%s\n' deplexity-* | jq -Rsc 'split("\n") | map(select(. != "" and (endswith(".cdx.json") | not)))')" >> "$GITHUB_OUTPUT"
+
+      # Hands the exact scanned bytes to attest-sbom through this run's
+      # artifact store. The release assets are mutable, so that job must not
+      # read them back from the release.
+      - name: Keep binaries and SBOMs for SBOM attestation
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: sbom-${{ needs.release-please.outputs.tag_name }}
+          path: dist/
+          retention-days: 5
+          if-no-files-found: error
 
       - name: Attest build provenance
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
@@ -88,3 +144,40 @@ jobs:
           GH_REPO: ${{ github.repository }}
           TAG: ${{ needs.release-please.outputs.tag_name }}
         run: gh release upload "$TAG" dist/* --clobber
+
+  # A separate SBOM attestation per binary: the binary is the subject and its
+  # CycloneDX file is the predicate, so
+  # `gh attestation verify <binary> --predicate-type https://cyclonedx.org/bom`
+  # works. actions/attest takes one sbom-path per call, hence the matrix.
+  attest-sbom:
+    name: Attest SBOM (${{ matrix.binary }})
+    runs-on: ubuntu-latest
+    needs: [release-please, upload-release]
+    if: needs.release-please.outputs.release_created == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        binary: ${{ fromJSON(needs.upload-release.outputs.binaries) }}
+    permissions:
+      id-token: write # sign the attestation
+      attestations: write # store the attestation
+      artifact-metadata: write # link the attestation to the release
+    steps:
+      # From this run's artifact, not the mutable release: these are the
+      # bytes upload-release scanned and attested.
+      - name: Download binary and SBOM
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: sbom-${{ needs.release-please.outputs.tag_name }}
+          path: dist
+
+      - name: Check both files are present
+        env:
+          BINARY: ${{ matrix.binary }}
+        run: test -f "dist/$BINARY" && test -s "dist/$BINARY.cdx.json"
+
+      - name: Attest SBOM
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: dist/${{ matrix.binary }}
+          sbom-path: dist/${{ matrix.binary }}.cdx.json

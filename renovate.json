@@ -49,5 +49,15 @@
       "minimumReleaseAgeBehaviour": "timestamp-optional"
     }
   ],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "Syft version used by the release workflow to build SBOMs",
+      "managerFilePatterns": ["/^\\.github/workflows/release\\.yaml$/"],
+      "matchStrings": ["syft-version: (?<currentValue>v\\d+\\.\\d+\\.\\d+)"],
+      "depNameTemplate": "anchore/syft",
+      "datasourceTemplate": "github-releases"
+    }
+  ],
   "schedule": ["at any time"]
 }

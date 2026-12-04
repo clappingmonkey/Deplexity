@@ -39,11 +39,17 @@ bazel build //cmd/deplexity
 ### Pre-built binaries
 
 Download from [Releases](https://github.com/clappingmonkey/deplexity/releases).
-Each release has a `checksums.txt` and a signed build provenance attestation. To check that a binary was built by this repository's release workflow:
+Each release has a `checksums.txt`, a CycloneDX SBOM per binary (`<binary file name>.cdx.json`, e.g. `deplexity-windows-amd64.exe.cdx.json`, listing every Go module compiled in), and a signed build provenance attestation covering all of them. To check that a binary or its SBOM was built by this repository's release workflow:
 
 ```bash
 gh attestation verify deplexity-darwin-arm64 --repo clappingmonkey/Deplexity
+gh attestation verify deplexity-darwin-arm64.cdx.json --repo clappingmonkey/Deplexity
+# The SBOM is also attested against the binary it describes:
+gh attestation verify deplexity-darwin-arm64 --repo clappingmonkey/Deplexity \
+  --predicate-type https://cyclonedx.org/bom
 ```
+
+`checksums.txt` lists the binaries and the SBOMs. To scan Deplexity for known vulnerabilities, scan the source (`osv-scanner scan source -r .`); `osv-scanner scan --sbom` currently misreads the Go version recorded in these SBOMs and reports Go standard library issues that were fixed long ago.
 
 ---
 
