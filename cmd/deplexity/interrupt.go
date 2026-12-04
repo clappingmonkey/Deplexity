@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -19,11 +20,34 @@ import (
 // default handling, because a process started with a signal ignored (e.g.
 // under nohup or some test runners) would otherwise drop the second one.
 func interruptContext(parent context.Context, w io.Writer) (context.Context, context.CancelFunc) {
-	ctx, cancel := context.WithCancel(parent)
-	in := newInterrupter(cancel, forceQuit)
+	ctx, cancel := context.WithCancelCause(parent)
+	in := newInterrupter(func() { cancel(nil) }, forceQuit)
 	signal.Notify(in.sigCh, os.Interrupt, syscall.SIGTERM)
-	go handleInterrupts(in.sigCh, in.done, cancel, w, in.force)
+	go handleInterrupts(in.sigCh, in.done, cancelWithSignal(cancel), w, in.force)
 	return ctx, in.stop
+}
+
+// cancelWithSignal cancels with the signal as the cause, for signalExitCode.
+func cancelWithSignal(cancel context.CancelCauseFunc) func(os.Signal) {
+	return func(sig os.Signal) { cancel(interruptedError{sig}) }
+}
+
+// interruptedError is the cancel cause after the first signal, so main can
+// exit with that signal's conventional status.
+type interruptedError struct{ sig os.Signal }
+
+func (e interruptedError) Error() string { return "interrupted by " + e.sig.String() }
+
+// signalExitCode is 128+n for the signal that canceled ctx, as a shell
+// reports a process killed by it: 130 for SIGINT, 143 for SIGTERM.
+func signalExitCode(cause error) int {
+	var ie interruptedError
+	if errors.As(cause, &ie) {
+		if s, ok := ie.sig.(syscall.Signal); ok {
+			return 128 + int(s)
+		}
+	}
+	return 130
 }
 
 // interrupter owns the shutdown state. stop (normal exit) and force (second
@@ -79,7 +103,7 @@ func (in *interrupter) force(sig os.Signal) {
 // handleInterrupts cancels on the first signal and calls force on the second.
 // It returns when done is closed (normal exit) or after force returns. A
 // closed done wins over signals that are already queued.
-func handleInterrupts(sigCh <-chan os.Signal, done <-chan struct{}, cancel context.CancelFunc, w io.Writer, force func(os.Signal)) {
+func handleInterrupts(sigCh <-chan os.Signal, done <-chan struct{}, cancel func(os.Signal), w io.Writer, force func(os.Signal)) {
 	for first := true; ; first = false {
 		select {
 		case sig := <-sigCh:
@@ -90,7 +114,7 @@ func handleInterrupts(sigCh <-chan os.Signal, done <-chan struct{}, cancel conte
 				force(sig)
 				return
 			}
-			cancel()
+			cancel(sig)
 			// Written asynchronously so a blocked stderr cannot delay the
 			// cancellation or a force quit.
 			go fmt.Fprintf(w, "\nReceived %v, finishing current operation... (press Ctrl+C or send the signal again to force quit)\n", sig)

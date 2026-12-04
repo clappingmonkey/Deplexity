@@ -3,6 +3,7 @@ load("@rules_go//go:def.bzl", "go_binary", "go_library", "go_test")
 go_library(
     name = "deplexity_lib",
     srcs = [
+        "cli_output.go",
         "export_cmd.go",
         "export_format.go",
         "export_threads.go",
@@ -73,6 +74,7 @@ go_binary(
 go_test(
     name = "deplexity_test",
     srcs = [
+        "cli_output_test.go",
         "export_cmd_test.go",
         "export_format_test.go",
         "export_threads_test.go",

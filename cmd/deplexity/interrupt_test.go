@@ -33,7 +33,7 @@ func TestHandleInterruptsForcesOnQueuedSecondSignal(t *testing.T) {
 	defer cancel()
 
 	var forced os.Signal
-	handleInterrupts(sigCh, make(chan struct{}), cancel, blockingWriter{}, func(s os.Signal) { forced = s })
+	handleInterrupts(sigCh, make(chan struct{}), func(os.Signal) { cancel() }, blockingWriter{}, func(s os.Signal) { forced = s })
 
 	if ctx.Err() == nil {
 		t.Error("context not canceled by the first signal")
@@ -48,7 +48,7 @@ func TestHandleInterruptsBlockedWriterDelaysNothing(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	forced := make(chan os.Signal, 1)
-	go handleInterrupts(sigCh, make(chan struct{}), cancel, blockingWriter{}, func(s os.Signal) { forced <- s })
+	go handleInterrupts(sigCh, make(chan struct{}), func(os.Signal) { cancel() }, blockingWriter{}, func(s os.Signal) { forced <- s })
 
 	sigCh <- os.Interrupt
 	select {
@@ -74,7 +74,7 @@ func TestHandleInterruptsSingleSignalPrintsMessage(t *testing.T) {
 
 	returned := make(chan struct{})
 	go func() {
-		handleInterrupts(sigCh, done, cancel, out, func(os.Signal) { t.Error("unexpected force") })
+		handleInterrupts(sigCh, done, func(os.Signal) { cancel() }, out, func(os.Signal) { t.Error("unexpected force") })
 		close(returned)
 	}()
 
@@ -96,7 +96,7 @@ func TestHandleInterruptsSingleSignalPrintsMessage(t *testing.T) {
 func TestHandleInterruptsReturnsOnNormalExit(t *testing.T) {
 	done := make(chan struct{})
 	close(done)
-	handleInterrupts(make(chan os.Signal), done, func() { t.Error("unexpected cancel") }, blockingWriter{}, func(os.Signal) { t.Error("unexpected force") })
+	handleInterrupts(make(chan os.Signal), done, func(os.Signal) { t.Error("unexpected cancel") }, blockingWriter{}, func(os.Signal) { t.Error("unexpected force") })
 }
 
 func TestHandleInterruptsStoppedWinsOverQueuedSignals(t *testing.T) {
@@ -106,7 +106,7 @@ func TestHandleInterruptsStoppedWinsOverQueuedSignals(t *testing.T) {
 		sigCh <- syscall.SIGTERM
 		done := make(chan struct{})
 		close(done)
-		handleInterrupts(sigCh, done, func() {}, blockingWriter{}, func(os.Signal) { t.Fatal("forced after stop") })
+		handleInterrupts(sigCh, done, func(os.Signal) {}, blockingWriter{}, func(os.Signal) { t.Fatal("forced after stop") })
 	}
 }
 
