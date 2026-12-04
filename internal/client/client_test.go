@@ -176,7 +176,8 @@ func TestRateLimitCancellationPreservesLastRequest(t *testing.T) {
 }
 
 func TestRateLimitWaitCompletionRecordsRequestTimestamp(t *testing.T) {
-	previous := time.Now()
+	// In the past, so a coarse clock (Windows) still sees the update as later.
+	previous := time.Now().Add(-time.Second)
 	waited := false
 	c := &Client{
 		delay:   time.Hour,

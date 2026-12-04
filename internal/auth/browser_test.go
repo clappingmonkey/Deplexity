@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -392,7 +393,7 @@ func TestFindBrowser(t *testing.T) {
 	})
 	t.Run("macOS application bundle", func(t *testing.T) {
 		reset()
-		present["/Applications/Brave Browser.app/Contents/MacOS/Brave Browser"] = true
+		present[filepath.FromSlash("/Applications/Brave Browser.app/Contents/MacOS/Brave Browser")] = true
 		got, err := findBrowser("", "", "darwin", exists, lookPath)
 		if err != nil || !strings.HasSuffix(got, "Brave Browser") {
 			t.Fatalf("findBrowser = (%q, %v), want Brave", got, err)

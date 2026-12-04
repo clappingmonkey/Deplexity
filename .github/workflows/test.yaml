@@ -29,6 +29,90 @@ jobs:
       run-tests: true
       run-build: true
 
+  # Every Go test on each shipped OS, including the browser login tests
+  # against a real Chrome (internal/auth/browser_e2e_test.go).
+  go-test:
+    name: Go tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      # Real-browser login tests run on Linux only. Hosted macOS runners
+      # cannot start full Chrome, and Windows' tool-cache copy fails Chrome's
+      # sandbox. macOS and Windows still run every other test; the login
+      # cleanup code is covered there by the fake-helper tests.
+      - name: Setup Chrome
+        id: chrome
+        if: runner.os == 'Linux'
+        uses: browser-actions/setup-chrome@48ad923757ca74d66703209fe939badbdf80f2f4 # v2.2.0
+        with:
+          chrome-version: stable
+
+      # Ubuntu 24.04's AppArmor blocks the user namespaces Chrome's sandbox
+      # needs for a browser outside /opt/google. Allow them instead of
+      # running Chrome with --no-sandbox.
+      - name: Allow Chrome sandbox
+        if: runner.os == 'Linux'
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      # The browser tests skip when the path is empty, which would pass.
+      - name: Check Chrome
+        if: runner.os == 'Linux'
+        env:
+          CHROME: ${{ steps.chrome.outputs.chrome-path }}
+        run: '"$CHROME" --version'
+
+      - name: Test
+        shell: bash
+        env:
+          DEPLEXITY_TEST_BROWSER: ${{ steps.chrome.outputs.chrome-path }}
+        run: go test -race -count=1 ./...
+
+  # One stable name for the required check. needs.*.result can read success
+  # when a matrix leg never got a runner, so each leg's own conclusion is
+  # checked too (latest attempt, so re-running one leg counts). Keep OSES in
+  # step with the matrix above.
+  go-tests:
+    name: Go tests
+    if: ${{ always() }}
+    needs: go-test
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+    steps:
+      - name: All OS passed
+        env:
+          RESULT: ${{ needs.go-test.result }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          OSES: ubuntu-latest macos-latest windows-latest
+        run: |
+          set -euo pipefail
+          test "$RESULT" = success
+          jobs=$(gh api "repos/$REPO/actions/runs/$RUN_ID/jobs?filter=latest&per_page=100" \
+            --jq '.jobs[] | select(.name | startswith("Go tests (")) | "\(.name)=\(.conclusion)"')
+          echo "$jobs"
+          for os in $OSES; do
+            if ! grep -qxF "Go tests ($os)=success" <<<"$jobs"; then
+              echo "::error::Go tests ($os) did not succeed"
+              exit 1
+            fi
+          done
+
   pre-commit:
     name: Pre-commit
     runs-on: ubuntu-latest

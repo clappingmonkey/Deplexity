@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -656,7 +657,7 @@ func TestWriteBytesReplacesSymlinkInsteadOfFollowing(t *testing.T) {
 		t.Errorf("symlink target was overwritten: %q", data)
 	}
 	info, err := os.Lstat(link)
-	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 {
+	if err != nil || !info.Mode().IsRegular() || (runtime.GOOS != "windows" && info.Mode().Perm() != 0600) {
 		t.Errorf("skill.md = %v, %v; want a regular 0600 file", info, err)
 	}
 }
@@ -743,7 +744,7 @@ func TestWriteBytesKeepsFilesPrivate(t *testing.T) {
 		t.Fatal(err)
 	}
 	info, err := os.Stat(path)
-	if err != nil || info.Mode().Perm() != 0600 {
+	if err != nil || (runtime.GOOS != "windows" && info.Mode().Perm() != 0600) {
 		t.Fatalf("mode = %v, %v; want 0600", info.Mode().Perm(), err)
 	}
 }
