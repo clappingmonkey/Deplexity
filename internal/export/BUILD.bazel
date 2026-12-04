@@ -3,10 +3,12 @@ load("@rules_go//go:def.bzl", "go_library", "go_test")
 go_library(
     name = "export",
     srcs = [
+        "atomic.go",
         "json.go",
         "markdown.go",
         "pdf.go",
         "pdf_fingerprint.go",
+        "prune.go",
         "util.go",
     ],
     importpath = "github.com/clappingmonkey/deplexity/internal/export",
@@ -23,10 +25,12 @@ go_library(
 go_test(
     name = "export_test",
     srcs = [
+        "atomic_unix_test.go",
         "json_test.go",
         "markdown_test.go",
         "pdf_fingerprint_test.go",
         "pdf_test.go",
+        "prune_test.go",
         "util_test.go",
     ],
     embed = [":export"],

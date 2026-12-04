@@ -155,7 +155,7 @@ func TestRenderPDFIsolatedTimeoutIsExplicitAndPreservesExistingPDF(t *testing.T)
 	if string(data) != "existing" {
 		t.Fatalf("existing PDF = %q, want unchanged", data)
 	}
-	matches, globErr := filepath.Glob(filepath.Join(dir, ".thread.pdf.render-*"))
+	matches, globErr := filepath.Glob(filepath.Join(dir, ".thread.pdf.tmp-*"))
 	if globErr != nil {
 		t.Fatal(globErr)
 	}

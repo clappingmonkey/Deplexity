@@ -396,58 +396,12 @@ func writeJSONContext(ctx context.Context, path string, data any) error {
 	})
 }
 
-// writeBytes writes data to path atomically. Like the JSON files, the file
-// is private (0600): it holds the user's threads.
+// writeBytes writes data to path atomically (see writeFileAtomic).
 func writeBytes(path string, data []byte) error {
 	return writeFileAtomic(context.Background(), path, func(w io.Writer) error {
 		_, err := w.Write(data)
 		return err
 	})
-}
-
-// writeFileAtomic writes a temp file next to path and renames it into place,
-// so readers never see a half-written file, and a symlink at path is
-// replaced instead of followed. The file is created 0600 and stays so. ctx
-// is checked right before the rename, so a canceled run publishes nothing.
-func writeFileAtomic(ctx context.Context, path string, write func(io.Writer) error) error {
-	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".tmp-*")
-	if err != nil {
-		return fmt.Errorf("could not create temp file for %s: %w", path, err)
-	}
-	tmpName := tmp.Name()
-	// Best-effort cleanup if we return before the rename succeeds.
-	defer func() {
-		if tmpName != "" {
-			_ = os.Remove(tmpName)
-		}
-	}()
-
-	if err := write(tmp); err != nil {
-		_ = tmp.Close()
-		return fmt.Errorf("could not write %s: %w", path, err)
-	}
-	if err := tmp.Sync(); err != nil {
-		_ = tmp.Close()
-		return fmt.Errorf("could not flush %s: %w", path, err)
-	}
-	if err := tmp.Close(); err != nil {
-		return fmt.Errorf("could not close temp file for %s: %w", path, err)
-	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-
-	if err := os.Rename(tmpName, path); err != nil {
-		return fmt.Errorf("could not replace %s: %w", path, err)
-	}
-	tmpName = "" // rename succeeded; skip cleanup
-	// Best effort: persist the rename itself. Windows cannot sync a
-	// directory, and the file is already complete either way.
-	if dir, err := os.Open(filepath.Dir(path)); err == nil {
-		_ = dir.Sync()
-		_ = dir.Close()
-	}
-	return nil
 }
 
 // DropThreadCache removes the cached thread.json written under from, now that

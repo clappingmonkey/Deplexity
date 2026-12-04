@@ -70,28 +70,10 @@ func (e *PDFExporter) ExportThread(thread *models.Thread) error {
 	if err := e.RemovePDFFingerprint(thread); err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".thread.pdf.tmp-*")
-	if err != nil {
-		return fmt.Errorf("could not create temporary PDF: %w", err)
-	}
-	tmpPath := tmp.Name()
-	defer os.Remove(tmpPath)
-	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		return fmt.Errorf("could not write PDF file: %w", err)
-	}
-	if err := tmp.Sync(); err != nil {
-		_ = tmp.Close()
-		return fmt.Errorf("could not flush PDF file: %w", err)
-	}
-	if err := tmp.Chmod(0644); err != nil {
-		_ = tmp.Close()
-		return fmt.Errorf("could not set PDF permissions: %w", err)
-	}
-	if err := tmp.Close(); err != nil {
-		return fmt.Errorf("could not close temporary PDF: %w", err)
-	}
-	if err := os.Rename(tmpPath, path); err != nil {
+	if err := writeFileAtomic(context.Background(), path, func(w io.Writer) error {
+		_, err := w.Write(data)
+		return err
+	}); err != nil {
 		return fmt.Errorf("could not publish PDF file: %w", err)
 	}
 	return e.WritePDFFingerprint(thread, fingerprint)
@@ -260,50 +242,24 @@ func copyFileContext(ctx context.Context, src, dst string) error {
 	if err := os.MkdirAll(filepath.Dir(dst), 0755); err != nil {
 		return fmt.Errorf("could not create space thread directory: %w", err)
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(dst), ".thread.pdf.tmp-*")
-	if err != nil {
-		return fmt.Errorf("could not create temporary PDF: %w", err)
-	}
-	tmpPath := tmp.Name()
-	defer os.Remove(tmpPath)
-
-	buf := make([]byte, 64*1024)
-	for {
-		if err := ctx.Err(); err != nil {
-			_ = tmp.Close()
-			return err
-		}
-		n, readErr := in.Read(buf)
-		if n > 0 {
-			if _, err := tmp.Write(buf[:n]); err != nil {
-				_ = tmp.Close()
-				return fmt.Errorf("could not copy PDF: %w", err)
+	return writeFileAtomic(ctx, dst, func(w io.Writer) error {
+		buf := make([]byte, 64*1024)
+		for {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			n, readErr := in.Read(buf)
+			if n > 0 {
+				if _, err := w.Write(buf[:n]); err != nil {
+					return fmt.Errorf("could not copy PDF: %w", err)
+				}
+			}
+			if readErr == io.EOF {
+				return nil
+			}
+			if readErr != nil {
+				return fmt.Errorf("could not read source PDF: %w", readErr)
 			}
 		}
-		if readErr == io.EOF {
-			break
-		}
-		if readErr != nil {
-			_ = tmp.Close()
-			return fmt.Errorf("could not read source PDF: %w", readErr)
-		}
-	}
-	if err := tmp.Sync(); err != nil {
-		_ = tmp.Close()
-		return fmt.Errorf("could not flush copied PDF: %w", err)
-	}
-	if err := tmp.Chmod(0644); err != nil {
-		_ = tmp.Close()
-		return fmt.Errorf("could not set PDF permissions: %w", err)
-	}
-	if err := tmp.Close(); err != nil {
-		return fmt.Errorf("could not close temporary PDF: %w", err)
-	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if err := os.Rename(tmpPath, dst); err != nil {
-		return fmt.Errorf("could not publish space PDF: %w", err)
-	}
-	return nil
+	})
 }

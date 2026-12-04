@@ -657,8 +657,8 @@ func TestWriteBytesReplacesSymlinkInsteadOfFollowing(t *testing.T) {
 		t.Errorf("symlink target was overwritten: %q", data)
 	}
 	info, err := os.Lstat(link)
-	if err != nil || !info.Mode().IsRegular() || (runtime.GOOS != "windows" && info.Mode().Perm() != 0600) {
-		t.Errorf("skill.md = %v, %v; want a regular 0600 file", info, err)
+	if err != nil || !info.Mode().IsRegular() {
+		t.Errorf("skill.md = %v, %v; want a regular file", info, err)
 	}
 }
 

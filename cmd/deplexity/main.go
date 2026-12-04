@@ -13,6 +13,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -182,6 +183,14 @@ func (cmd *ExportCmd) Run(ctx context.Context) error {
 	fmt.Printf("Exporting to: %s\n", cmd.Output)
 	fmt.Printf("Formats: %v\n\n", cmd.Format)
 
+	warning, err := export.PrepareOutputDir(cmd.Output)
+	if err != nil {
+		return err
+	}
+	if warning != "" {
+		fmt.Fprintln(os.Stderr, warning)
+	}
+
 	// Validate the session before any network phase. A half-valid session lets
 	// the list endpoint return an empty result with no error, which would
 	// otherwise be cached as a complete, empty index and suppress later runs.
@@ -229,6 +238,7 @@ func (cmd *ExportCmd) Run(ctx context.Context) error {
 
 	// === Spaces ===
 	var spaces []models.Space
+	spaceMembershipKnown := false
 	if cmd.Spaces {
 		fmt.Print("Fetching spaces...")
 		spaces, err = api.ListCollections(ctx, c, issues)
@@ -255,6 +265,9 @@ func (cmd *ExportCmd) Run(ctx context.Context) error {
 				for i := range spaces {
 					spaces[i].ThreadUUIDs = spaceThreads[spaces[i].UUID]
 				}
+				// A legacy ref without space_known has an unknown, not an
+				// empty, space; pruning would treat it as absent.
+				spaceMembershipKnown = !slices.ContainsFunc(threadRefs, func(ref models.ThreadRef) bool { return !ref.SpaceKnown })
 			}
 		}
 	}
@@ -310,6 +323,20 @@ func (cmd *ExportCmd) Run(ctx context.Context) error {
 			sections := append(issues.List(), models.SectionFailure{Section: models.SectionFormat, Item: format, Error: err.Error()})
 			manifest := buildManifest(cmd.Format, threads, threadRefs, spaces, account, threadFailures, sections)
 			return errors.Join(err, finalizeExport(ctx, jsonExp, manifest))
+		}
+	}
+
+	// Space membership is only known when both the full thread listing and
+	// the space list came back; otherwise a copy could look stale wrongly.
+	if spaceMembershipKnown {
+		removed, err := export.PruneSpaceThreads(ctx, cmd.Output, spaces, threadRefs, threads)
+		if err != nil {
+			if ctx.Err() != nil {
+				return err
+			}
+			fmt.Fprintf(os.Stderr, "Warning: could not remove stale space copies: %v\n", err)
+		} else if removed > 0 {
+			fmt.Printf("Removed %d stale thread copies from space folders\n", removed)
 		}
 	}
 
@@ -1002,7 +1029,7 @@ func renderPDFIsolated(ctx context.Context, timeout time.Duration, thread *model
 	if err := os.MkdirAll(filepath.Dir(targetPath), 0755); err != nil {
 		return fmt.Errorf("could not create thread directory: %w", err)
 	}
-	staging, err := os.CreateTemp(filepath.Dir(targetPath), ".thread.pdf.render-*")
+	staging, err := export.CreateReplacement(targetPath)
 	if err != nil {
 		return fmt.Errorf("could not create PDF staging file: %w", err)
 	}
@@ -1064,11 +1091,17 @@ func renderPDFIsolated(ctx context.Context, timeout time.Duration, thread *model
 	if info.Size() == 0 {
 		return fmt.Errorf("PDF renderer produced an empty file for thread %q (%s)", thread.Title, thread.UUID)
 	}
-	if err := os.Chmod(stagingPath, 0644); err != nil {
-		return fmt.Errorf("could not set PDF permissions: %w", err)
+	// A run canceled while the PDF was being flushed must not publish it.
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	if err := os.Rename(stagingPath, targetPath); err != nil {
 		return fmt.Errorf("could not publish PDF for thread %q (%s): %w", thread.Title, thread.UUID, err)
+	}
+	// Best effort, like writeFileAtomic: persist the rename itself.
+	if dir, err := os.Open(filepath.Dir(targetPath)); err == nil {
+		_ = dir.Sync()
+		_ = dir.Close()
 	}
 	return nil
 }

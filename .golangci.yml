@@ -20,12 +20,6 @@ linters:
         # Cleanup on paths that already return a more useful error.
         - (*os.File).Close
         - os.Remove
-    gosec:
-      excludes:
-        # TODO(PR 5c): export file/dir modes follow umask; drop these then.
-        - G301
-        - G302
-        - G306
     nolintlint:
       require-explanation: true
       require-specific: true
@@ -38,6 +32,9 @@ linters:
         linters: [gosec]
       - path: ^(cmd/deplexity|internal/auth|internal/export)/
         text: (G304|G703) # reads paths under the export/config dirs the user chose
+        linters: [gosec]
+      - path: ^(cmd/deplexity/main\.go|internal/export/)
+        text: (G301|G302) # export files follow the umask on purpose; the output folder itself is created 0700 (PrepareOutputDir)
         linters: [gosec]
       - path: ^internal/(auth|models)/
         text: G117 # the session file stores the token on purpose (0600, see cookies.go)
