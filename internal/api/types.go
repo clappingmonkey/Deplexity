@@ -162,7 +162,7 @@ type SkillDetailInner struct {
 // ThreadDetailResponse is the shape of GET /rest/thread/{uuid}.
 type ThreadDetailResponse struct {
 	Entries           []ThreadEntry  `json:"entries"`
-	BackgroundEntries []interface{}  `json:"background_entries"`
+	BackgroundEntries []any          `json:"background_entries"`
 	HasNextPage       bool           `json:"has_next_page"`
 	NextCursor        *string        `json:"next_cursor"`
 	Status            string         `json:"status"`
@@ -268,9 +268,9 @@ type WorkflowStep struct {
 
 // WorkflowItem is an item within a workflow step.
 type WorkflowItem struct {
-	ID      string      `json:"id"`
-	Type    string      `json:"type"`
-	Payload interface{} `json:"payload"`
+	ID      string `json:"id"`
+	Type    string `json:"type"`
+	Payload any    `json:"payload"`
 }
 
 // --- User: GET /api/user ---

@@ -116,9 +116,6 @@ func (e *MarkdownExporter) ExportSpaces(ctx context.Context, spaces []models.Spa
 			sb.WriteString("\n")
 		}
 		fmt.Fprintf(&sb, "- **UUID:** %s\n", space.UUID)
-		if space.CreatedAt != nil {
-			fmt.Fprintf(&sb, "- **Created:** %s\n", space.CreatedAt.UTC().Format("2006-01-02 15:04:05 UTC"))
-		}
 		if len(space.ThreadUUIDs) > 0 {
 			fmt.Fprintf(&sb, "- **Threads:** %d\n", len(space.ThreadUUIDs))
 		}
@@ -206,24 +203,8 @@ func (e *MarkdownExporter) ExportSpaces(ctx context.Context, spaces []models.Spa
 // fetched body are skipped. Filenames are collision-free across the slice and
 // agree with the links written by the caller.
 func writeSpaceSkillBodies(baseDir string, skills []models.Skill) error {
-	filenames := skillFilenames(skills)
-	var skillsDir string
-	for i := range skills {
-		if skills[i].Body == "" {
-			continue
-		}
-		if skillsDir == "" {
-			skillsDir = filepath.Join(baseDir, "skills")
-			if err := os.MkdirAll(skillsDir, 0755); err != nil {
-				return fmt.Errorf("could not create skills directory: %w", err)
-			}
-		}
-		filename := filenames[i]
-		if err := writeBytes(filepath.Join(skillsDir, filename), []byte(skills[i].Body)); err != nil {
-			return fmt.Errorf("could not write skill body %s: %w", filename, err)
-		}
-	}
-	return nil
+	_, err := writeSkillBodies(baseDir, skills)
+	return err
 }
 
 // ExportUser writes the user profile as Markdown.

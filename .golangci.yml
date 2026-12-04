@@ -33,7 +33,7 @@ linters:
       - path: ^(cmd/deplexity|internal/auth|internal/export)/
         text: (G304|G703) # reads paths under the export/config dirs the user chose
         linters: [gosec]
-      - path: ^(cmd/deplexity/main\.go|internal/export/)
+      - path: ^(cmd/deplexity/pdf_render\.go|internal/export/)
         text: (G301|G302) # export files follow the umask on purpose; the output folder itself is created 0700 (PrepareOutputDir)
         linters: [gosec]
       - path: ^internal/(auth|models)/

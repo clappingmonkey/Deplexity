@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path"
 	"path/filepath"
 	"slices"
 
@@ -353,27 +352,13 @@ func (e *JSONExporter) writeSpaceSkills(spaceDir string, skills []models.Skill) 
 // body are left metadata-only. Filenames are collision-free across the slice.
 // It mutates the BodyFile field of each skill in place.
 func writeSkillBodiesJSON(baseDir string, skills []models.Skill) error {
-	filenames := skillFilenames(skills)
-	var skillsDir string
-	for i := range skills {
-		if skills[i].Body == "" {
-			continue
+	files, err := writeSkillBodies(baseDir, skills)
+	for i, f := range files {
+		if f != "" {
+			skills[i].BodyFile = f
 		}
-		if skillsDir == "" {
-			skillsDir = filepath.Join(baseDir, "skills")
-			if err := os.MkdirAll(skillsDir, 0755); err != nil {
-				return fmt.Errorf("could not create skills directory: %w", err)
-			}
-		}
-		filename := filenames[i]
-		if err := writeBytes(filepath.Join(skillsDir, filename), []byte(skills[i].Body)); err != nil {
-			return fmt.Errorf("could not write skill body %s: %w", filename, err)
-		}
-		// Use path.Join (forward slashes) so body_file is portable in JSON
-		// consumed on any OS.
-		skills[i].BodyFile = path.Join("skills", filename)
 	}
-	return nil
+	return err
 }
 
 // writeJSON writes data as indented JSON to a file atomically.

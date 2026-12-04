@@ -3,6 +3,9 @@ package export
 import (
 	"crypto/sha256"
 	"fmt"
+	"os"
+	"path"
+	"path/filepath"
 	"regexp"
 	"strings"
 
@@ -172,4 +175,33 @@ func shortID(id string) string {
 		return s[:8]
 	}
 	return s
+}
+
+// writeSkillBodies writes each skill's SKILL.md body into baseDir/skills/,
+// using collision-free names from skillFilenames. It returns, per skill, the
+// forward-slash path relative to baseDir ("skills/<name>.md"), or "" when the
+// skill has no fetched body. The skills/ folder is only created when needed.
+// On error the paths of the bodies already written are still returned.
+func writeSkillBodies(baseDir string, skills []models.Skill) ([]string, error) {
+	filenames := skillFilenames(skills)
+	files := make([]string, len(skills))
+	var skillsDir string
+	for i := range skills {
+		if skills[i].Body == "" {
+			continue
+		}
+		if skillsDir == "" {
+			skillsDir = filepath.Join(baseDir, "skills")
+			if err := os.MkdirAll(skillsDir, 0755); err != nil {
+				return files, fmt.Errorf("could not create skills directory: %w", err)
+			}
+		}
+		filename := filenames[i]
+		if err := writeBytes(filepath.Join(skillsDir, filename), []byte(skills[i].Body)); err != nil {
+			return files, fmt.Errorf("could not write skill body %s: %w", filename, err)
+		}
+		// path.Join keeps the stored path portable across operating systems.
+		files[i] = path.Join("skills", filename)
+	}
+	return files, nil
 }
