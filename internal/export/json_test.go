@@ -748,3 +748,26 @@ func TestWriteBytesKeepsFilesPrivate(t *testing.T) {
 		t.Fatalf("mode = %v, %v; want 0600", info.Mode().Perm(), err)
 	}
 }
+
+func TestWriteSkillBodiesJSONKeepsPathsWrittenBeforeFailure(t *testing.T) {
+	dir := t.TempDir()
+	skills := []models.Skill{
+		{ID: "aaaaaaaa", Name: "first", Body: "one"},
+		{ID: "bbbbbbbb", Name: "bad", Body: "two"},
+	}
+	names := skillFilenames(skills)
+	// A directory where the second body should go makes that write fail.
+	if err := os.MkdirAll(filepath.Join(dir, "skills", names[1]), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := writeSkillBodiesJSON(dir, skills); err == nil {
+		t.Fatal("expected an error for the second skill")
+	}
+	if want := "skills/" + names[0]; skills[0].BodyFile != want {
+		t.Fatalf("first BodyFile = %q, want %q", skills[0].BodyFile, want)
+	}
+	if skills[1].BodyFile != "" {
+		t.Fatalf("second BodyFile = %q, want empty", skills[1].BodyFile)
+	}
+}

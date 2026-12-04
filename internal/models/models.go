@@ -10,7 +10,6 @@ type User struct {
 	ID           string `json:"id"`
 	Email        string `json:"email"`
 	Name         string `json:"name"`
-	ImageURL     string `json:"image_url,omitempty"`
 	Subscription string `json:"subscription,omitempty"`
 }
 
@@ -61,15 +60,14 @@ type Source struct {
 // Core identity fields (Name, UpdatedAt) keep their existing JSON keys for
 // backwards compatibility. Fields added for issue #61 use the raw API names.
 type Space struct {
-	UUID         string     `json:"uuid"`
-	Name         string     `json:"name"`
-	Slug         string     `json:"slug,omitempty"`
-	Emoji        string     `json:"emoji,omitempty"`
-	Description  string     `json:"description,omitempty"`
-	Instructions string     `json:"instructions,omitempty"`
-	CreatedAt    *time.Time `json:"created_at,omitempty"`
-	UpdatedAt    time.Time  `json:"updated_at"`
-	ThreadUUIDs  []string   `json:"thread_uuids,omitempty"`
+	UUID         string    `json:"uuid"`
+	Name         string    `json:"name"`
+	Slug         string    `json:"slug,omitempty"`
+	Emoji        string    `json:"emoji,omitempty"`
+	Description  string    `json:"description,omitempty"`
+	Instructions string    `json:"instructions,omitempty"`
+	UpdatedAt    time.Time `json:"updated_at"`
+	ThreadUUIDs  []string  `json:"thread_uuids,omitempty"`
 
 	// Enrichment fields from GET /rest/collections/get_collection (issue #61).
 	URL                             string          `json:"url,omitempty"`
