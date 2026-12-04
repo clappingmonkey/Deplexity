@@ -2,6 +2,7 @@ package export
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -118,28 +119,10 @@ func (e *PDFExporter) WritePDFFingerprint(thread *models.Thread, fingerprint str
 		return fmt.Errorf("could not %s PDF fingerprint for thread %q (%s): %w", action, thread.Title, thread.UUID, err)
 	}
 	path := e.ThreadPDFFingerprintPath(thread)
-	tmp, err := os.CreateTemp(filepath.Dir(path), pdfFingerprintFile+".tmp-*")
-	if err != nil {
-		return fail("create temporary", err)
-	}
-	tmpPath := tmp.Name()
-	defer os.Remove(tmpPath)
-	if _, err := tmp.WriteString(fingerprint + "\n"); err != nil {
-		_ = tmp.Close()
-		return fail("write", err)
-	}
-	if err := tmp.Sync(); err != nil {
-		_ = tmp.Close()
-		return fail("flush", err)
-	}
-	if err := tmp.Chmod(0644); err != nil {
-		_ = tmp.Close()
-		return fail("set permissions on", err)
-	}
-	if err := tmp.Close(); err != nil {
-		return fail("close temporary", err)
-	}
-	if err := os.Rename(tmpPath, path); err != nil {
+	if err := writeFileAtomic(context.Background(), path, func(w io.Writer) error {
+		_, err := io.WriteString(w, fingerprint+"\n")
+		return err
+	}); err != nil {
 		return fail("publish", err)
 	}
 	return nil

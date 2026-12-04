@@ -326,6 +326,7 @@ Key design decisions:
 ## Security
 
 - Session tokens are stored with `0600` permissions in `~/.config/deplexity/`
+- Export files follow your umask, and a file that is replaced keeps its current permissions. A new output folder is created private (`0700`); an existing one is not changed, but Deplexity warns if other users can read it. On Windows these modes do not set ACLs, so rely on the folder location there
 - No credentials are ever logged or transmitted to third parties
 - Requests to Perplexity use the same TLS fingerprint and headers as a real Chrome session
 - Skill bodies are downloaded from the pre-signed storage URLs (Amazon S3) that Perplexity returns; these fetches deliberately carry **no** session cookie or Perplexity headers, so your credentials are never sent off-platform
