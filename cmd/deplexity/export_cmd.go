@@ -128,7 +128,7 @@ func (cmd *ExportCmd) Run(ctx context.Context) error {
 	var spaces []models.Space
 	spaceMembershipKnown := false
 	if cmd.Spaces {
-		fmt.Print("Fetching spaces...")
+		cmd.section("Fetching spaces...")
 		spaces, err = api.ListCollections(ctx, c, issues)
 		if err != nil {
 			// Cancellation or a rejected session must abort the whole
@@ -136,11 +136,11 @@ func (cmd *ExportCmd) Run(ctx context.Context) error {
 			if api.IsFatal(err) {
 				return err
 			}
-			fmt.Fprintln(os.Stderr, " skipped")
+			cmd.sectionResult(os.Stderr, "skipped")
 			issues.Add(models.SectionSpaces, "", err)
 			spaces = nil
 		} else {
-			fmt.Printf(" %d spaces found\n", len(spaces))
+			cmd.sectionResult(os.Stdout, fmt.Sprintf("%d spaces found", len(spaces)))
 
 			// Attach thread UUIDs to spaces from the thread index.
 			if len(threadRefs) > 0 {
@@ -163,12 +163,12 @@ func (cmd *ExportCmd) Run(ctx context.Context) error {
 	// === Profile ===
 	var user *models.User
 	if cmd.Profile {
-		fmt.Print("Fetching profile...")
+		cmd.section("Fetching profile...")
 		user, err = api.GetUser(ctx, c)
 		if err != nil {
 			return err
 		}
-		fmt.Printf(" %s\n", user.Email)
+		cmd.sectionResult(os.Stdout, user.Email)
 	}
 
 	// === Account (global skills) ===
@@ -178,7 +178,7 @@ func (cmd *ExportCmd) Run(ctx context.Context) error {
 	// them too, keeping that flag's "skip skill fetching" intent intact.
 	var account *models.Account
 	if cmd.Spaces {
-		fmt.Print("Fetching global skills...")
+		cmd.section("Fetching global skills...")
 		account, err = api.GetAccount(ctx, c, issues)
 		if err != nil {
 			// Fatal errors abort; other errors are a skipped section,
@@ -186,11 +186,11 @@ func (cmd *ExportCmd) Run(ctx context.Context) error {
 			if api.IsFatal(err) {
 				return err
 			}
-			fmt.Fprintln(os.Stderr, " skipped")
+			cmd.sectionResult(os.Stderr, "skipped")
 			issues.Add(models.SectionGlobalSkills, "", err)
 			account = nil
 		} else {
-			fmt.Printf(" %d global skills found\n", len(account.GlobalSkills))
+			cmd.sectionResult(os.Stdout, fmt.Sprintf("%d global skills found", len(account.GlobalSkills)))
 		}
 	}
 

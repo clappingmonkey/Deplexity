@@ -3,8 +3,10 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/alecthomas/kong"
 	"github.com/clappingmonkey/deplexity/internal/auth"
@@ -66,5 +68,63 @@ func main() {
 	cli.Export.verbose = cli.Verbose
 
 	err := kctx.Run()
+	if msg, code, ok := canceledExit(ctx, err, kctx.Command()); ok {
+		fmt.Fprintln(os.Stderr, msg)
+		os.Exit(code)
+	}
+	if err != nil {
+		// A progress line may still be open on stdout.
+		fmt.Fprintln(os.Stderr)
+	}
 	kctx.FatalIfErrorf(err)
+}
+
+// canceledExit decides whether err is only the user stopping the command. If
+// so it returns the message to print instead of err and the exit status. The
+// ctx check matters: a cancellation the user did not ask for stays an error.
+func canceledExit(ctx context.Context, err error, command string) (string, int, bool) {
+	if ctx.Err() == nil || !onlyCanceled(err) {
+		return "", 0, false
+	}
+	// Leading newline: a progress line may still be open on stdout.
+	return "\n" + canceledMessage(command), signalExitCode(context.Cause(ctx)), true
+}
+
+// onlyCanceled reports whether err is a cancellation and nothing else. A
+// joined error that also carries a real failure is not, so that failure is
+// still printed in full. The leaf must be context.Canceled itself: an error
+// type with a custom Is may match Canceled and also stand for something else.
+func onlyCanceled(err error) bool {
+	if err == nil {
+		return false
+	}
+	if joined, ok := err.(interface{ Unwrap() []error }); ok {
+		parts := joined.Unwrap()
+		if len(parts) == 0 {
+			return false
+		}
+		for _, part := range parts {
+			if !onlyCanceled(part) {
+				return false
+			}
+		}
+		return true
+	}
+	if wrapped := errors.Unwrap(err); wrapped != nil {
+		return onlyCanceled(wrapped)
+	}
+	return err == context.Canceled //nolint:errorlint // identity on purpose, see above
+}
+
+// canceledMessage is what the CLI prints instead of "context canceled" when
+// the user stopped a command.
+func canceledMessage(command string) string {
+	switch strings.Fields(command + " x")[0] {
+	case "export":
+		return "Export canceled. Run the same command again to resume from saved progress."
+	case "login":
+		return "Login canceled."
+	default:
+		return "Canceled."
+	}
 }
