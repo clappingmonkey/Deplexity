@@ -139,7 +139,7 @@ jobs:
       - name: Commit hooks
         uses: j178/prek-action@ffc18817213fd6a7359ef0c4a8f3bcbc1590bee2 # v3.1.2
         with:
-          prek-version: 0.5.12
+          prek-version: v0.6.0
 
       - name: Push hooks (OSV-Scanner)
         if: ${{ !cancelled() }}
