@@ -62,7 +62,13 @@ func (cmd *ExportCmd) fetchThreadIndex(ctx context.Context, jsonExp *export.JSON
 
 // freshListThreads fetches all threads from scratch and saves partial progress.
 func (cmd *ExportCmd) freshListThreads(ctx context.Context, jsonExp *export.JSONExporter, listThreads listThreadsFunc) ([]models.ThreadRef, error) {
-	fmt.Print("Fetching thread list...")
+	// With -v the client logs every request to stderr, so a progress counter
+	// redrawn in place with \r would end up glued to those lines.
+	if cmd.verbose {
+		fmt.Println("Fetching thread list...")
+	} else {
+		fmt.Print("Fetching thread list...")
+	}
 
 	index := &models.ThreadIndex{Complete: false}
 	previous, err := jsonExp.LoadThreadIndex()
@@ -72,7 +78,9 @@ func (cmd *ExportCmd) freshListThreads(ctx context.Context, jsonExp *export.JSON
 	}
 
 	threads, err := listThreads(ctx, func(n int) {
-		fmt.Printf("\rFetching thread list... %d", n)
+		if !cmd.verbose {
+			fmt.Printf("\rFetching thread list... %d", n)
+		}
 	})
 
 	// Always save progress (even on error/interrupt)
@@ -92,7 +100,11 @@ func (cmd *ExportCmd) freshListThreads(ctx context.Context, jsonExp *export.JSON
 	index.Threads = refs
 	index.Total = len(refs)
 
-	fmt.Printf("\rFetching thread list... %d threads found\n", len(threads))
+	if cmd.verbose {
+		fmt.Printf("%d threads found\n", len(threads))
+	} else {
+		fmt.Printf("\rFetching thread list... %d threads found\n", len(threads))
+	}
 
 	if err := finalizeIndex(jsonExp, index); err != nil {
 		return nil, err
@@ -178,13 +190,14 @@ func (cmd *ExportCmd) fetchThreadDetails(ctx context.Context, jsonExp *export.JS
 			progressbar.OptionSetDescription("Fetching details"),
 			progressbar.OptionShowCount(),
 			progressbar.OptionSetWidth(40),
+			// -v already logs each request; a redrawn bar would mix with it.
+			progressbar.OptionSetVisibility(!cmd.verbose),
 		)
 
 		for _, refIndex := range missing {
 			ref := &refs[refIndex]
 			select {
 			case <-ctx.Done():
-				fmt.Printf("\nInterrupted. Progress saved — resume by running the same command.\n")
 				return nil, orderedThreadFailures(refs, failuresByUUID), ctx.Err()
 			default:
 			}
@@ -196,7 +209,7 @@ func (cmd *ExportCmd) fetchThreadDetails(ctx context.Context, jsonExp *export.JS
 			applyThreadRefMetadata(partial, *ref)
 			resume := resumePoint(cmd.Refresh, partial, *ref)
 			if resume != nil {
-				fmt.Printf("\n  Resuming thread %s (%d entries so far)\n", ref.UUID, len(resume.Entries))
+				fmt.Printf("%s  Resuming thread %s (%d entries so far)\n", barBreak(cmd.verbose), ref.UUID, len(resume.Entries))
 			}
 
 			onPage := func(t *models.Thread) error {
@@ -236,7 +249,9 @@ func (cmd *ExportCmd) fetchThreadDetails(ctx context.Context, jsonExp *export.JS
 			}
 			_ = bar.Add(1)
 		}
-		fmt.Println()
+		if !cmd.verbose {
+			fmt.Println()
+		}
 	} else {
 		fmt.Printf("All %d threads already fetched, skipping detail fetch\n", len(refs))
 	}
