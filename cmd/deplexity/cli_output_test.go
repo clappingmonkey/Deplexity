@@ -179,11 +179,12 @@ func (dualError) Is(target error) bool {
 
 func TestCanceledMessage(t *testing.T) {
 	tests := map[string]string{
-		"export":   "Export canceled. Run the same command again to resume from saved progress.",
-		"login":    "Login canceled.",
-		"status":   "Canceled.",
-		"":         "Canceled.",
-		"export x": "Export canceled. Run the same command again to resume from saved progress.",
+		"export":      "Export canceled. Run the same command again to resume from saved progress.",
+		"login":       "Login canceled.",
+		"status":      "Canceled.",
+		"":            "Canceled.",
+		"export x":    "Export canceled. Run the same command again to resume from saved progress.",
+		dryRunCommand: "Dry run canceled; nothing was written.",
 	}
 	for command, want := range tests {
 		if got := canceledMessage(command); got != want {

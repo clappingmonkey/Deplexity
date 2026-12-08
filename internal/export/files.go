@@ -351,7 +351,7 @@ func (p *Placer) fileTaken(rel, id string) bool {
 	if o, ok := p.owner[rel]; ok && o != id {
 		return true
 	}
-	info, err := p.root.Lstat(rel)
+	info, err := lstatIn(p.root, rel)
 	if err != nil {
 		return false
 	}
@@ -372,7 +372,7 @@ func (p *Placer) dirBlocked(d string) bool {
 	if _, ok := p.owner[d]; ok {
 		return true
 	}
-	info, err := p.root.Lstat(d)
+	info, err := lstatIn(p.root, d)
 	return err == nil && !info.IsDir()
 }
 
@@ -422,7 +422,7 @@ func (p *Placer) Use(rel string) {
 		}
 		delete(p.used, rel)
 	}
-	if info, err := p.root.Lstat(rel); err == nil {
+	if info, err := lstatIn(p.root, rel); err == nil {
 		p.used[rel] = info
 		k := keyOf(info)
 		p.byKey[k] = append(p.byKey[k], rel)
@@ -437,7 +437,7 @@ func (p *Placer) Overlapping(files, targets []string) []bool {
 	infos := make(map[fileKey][]fs.FileInfo)
 	for _, t := range targets {
 		names[t] = true
-		if info, err := p.root.Lstat(t); err == nil {
+		if info, err := lstatIn(p.root, t); err == nil {
 			infos[keyOf(info)] = append(infos[keyOf(info)], info)
 		}
 	}
@@ -448,7 +448,7 @@ func (p *Placer) Overlapping(files, targets []string) []bool {
 		case names[f]:
 			out[i] = true
 		case len(infos) > 0:
-			info, err := p.root.Lstat(f)
+			info, err := lstatIn(p.root, f)
 			if err != nil {
 				continue
 			}
@@ -461,7 +461,7 @@ func (p *Placer) Overlapping(files, targets []string) []bool {
 // FileUpToDate reports whether rel (forward slashes, relative to root) is
 // already a regular file of the given size. A symlink never counts.
 func FileUpToDate(root *os.Root, rel string, size int64) bool {
-	info, err := root.Lstat(rel)
+	info, err := lstatIn(root, rel)
 	return err == nil && info.Mode().IsRegular() && info.Size() == size
 }
 
@@ -606,7 +606,19 @@ func WriteProjectFileIndex(ctx context.Context, root *os.Root, rel string, files
 	return writeIndex(ctx, root, rel, ProjectFileIndex{Version: indexVersion, Files: files})
 }
 
+// lstatIn is root.Lstat; a nil root stands for an output folder that does
+// not exist yet (a dry run never creates it), where nothing exists.
+func lstatIn(root *os.Root, rel string) (fs.FileInfo, error) {
+	if root == nil {
+		return nil, fs.ErrNotExist
+	}
+	return root.Lstat(rel)
+}
+
 func loadIndex(root *os.Root, rel string, dest any) error {
+	if root == nil {
+		return nil
+	}
 	data, err := root.ReadFile(rel)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
