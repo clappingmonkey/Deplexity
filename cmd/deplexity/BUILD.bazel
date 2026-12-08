@@ -5,6 +5,7 @@ go_library(
     srcs = [
         "cli_output.go",
         "export_cmd.go",
+        "export_files.go",
         "export_format.go",
         "export_threads.go",
         "interrupt.go",
@@ -76,6 +77,7 @@ go_test(
     srcs = [
         "cli_output_test.go",
         "export_cmd_test.go",
+        "export_files_test.go",
         "export_format_test.go",
         "export_threads_test.go",
         "interrupt_test.go",
@@ -89,7 +91,9 @@ go_test(
     ],
     embed = [":deplexity_lib"],
     deps = [
+        "//internal/api",
         "//internal/auth",
+        "//internal/client",
         "//internal/export",
         "//internal/models",
         "@com_github_alecthomas_kong//:kong",

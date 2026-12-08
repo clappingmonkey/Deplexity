@@ -1,6 +1,6 @@
 # Deplexity
 
-**Export your Perplexity AI conversations, spaces, and profile — fully offline, no API key required.**
+**Export your Perplexity AI conversations, spaces, files, and profile — fully offline, no API key required.**
 
 Deplexity is a CLI tool that authenticates via your browser session and exports all your Perplexity AI data into portable formats (JSON, Markdown, PDF). Built in pure Go with zero runtime dependencies.
 
@@ -66,7 +66,7 @@ deplexity export
 ls deplexity-export/
 ```
 
-That's it. Your threads, spaces, and profile are now in `./deplexity-export/`.
+That's it. Your threads, spaces, space files, generated artifacts, and profile are now in `./deplexity-export/`.
 
 ---
 
@@ -121,6 +121,12 @@ deplexity export -v
 # Export only threads (skip spaces/profile)
 deplexity export --no-spaces --no-profile
 
+# Skip downloaded files (space project files and generated artifacts)
+deplexity export --no-files            # or --no-project-files / --no-artifacts
+
+# Skip files larger than 200 MB (default: 1GiB; 0 = no limit)
+deplexity export --max-file-size 200MB
+
 # Adjust rate limiting (milliseconds between requests)
 deplexity export --delay 1000
 
@@ -141,6 +147,60 @@ renderers, and a renderer that exceeds `--pdf-timeout` is killed so one
 pathological document cannot block an unattended export forever. A timeout names
 the affected thread explicitly, leaves any existing PDF unchanged, cancels the
 remaining PDF work, and exits non-zero.
+
+#### Space files and artifacts
+
+Besides threads, an export downloads the files uploaded to each space (project
+files) and the artifacts Perplexity generated for you (images, charts, slides,
+documents, apps and more). This can make an export much larger than before, so
+Deplexity first prints how many files there are and how big the project files
+are, then downloads them one at a time:
+
+```
+Listing project files... 3 files, 1.3 MiB
+Listing artifacts... 2 artifacts (0 links only; sizes are known only after download)
+```
+
+- Project files are saved under `spaces/<space-name>-<space-id>/files/` with
+  their original folder names, file names and letter case. Characters that are
+  not allowed in file names on Windows or macOS are replaced with `_`, and names
+  that differ only in letter case or Unicode spelling (such as `é` typed as one
+  or two characters) get a short suffix. Before writing, Deplexity also asks
+  the file system whether a name already points to a file saved under another
+  name in this run, so two files never end up as one, whatever rules the disk
+  uses for names.
+- Artifacts are saved under `artifacts/<type>/<date>-<name>` and listed in
+  `artifacts/index.json`. Link-only artifacts (external links, pull requests) are
+  listed with their link and not downloaded. Each thread's Markdown ends with a
+  list of its artifacts, linked to the saved files.
+- A file larger than `--max-file-size` (default `1GiB`, `0` = no limit) is not
+  downloaded and is listed under `skipped_files` in `manifest.json`; this alone
+  does not make the export fail. A file whose size is not known in advance is
+  stopped once it passes the limit, and no partial file is kept.
+- A project file already exported from the same path with the same size
+  (recorded in `spaces/<space-name>-<space-id>/files.json`), or an artifact
+  already listed in `artifacts/index.json` with its file present, is not
+  downloaded again.
+- Perplexity gives no checksum or change time for these files, so a file that
+  changed upstream without changing size still looks up to date. Use
+  `--refresh-files` (or `DEPLEXITY_REFRESH_FILES=true`) to download every file
+  again.
+- A download that receives less than 64 KiB in a minute is abandoned and counts
+  as failed.
+- Files are only added or replaced, never deleted: a file removed from a space
+  or an artifact deleted on Perplexity stays in the export folder, but leaves
+  `files.json` and `artifacts/index.json`.
+- A failed download is listed under `failed_sections` in `manifest.json`, and
+  the export exits non-zero after writing everything else. A download whose size
+  differs from the size the space lists counts as failed and is not saved. An
+  artifact that fails is retried once with a fresh link at the end.
+- Project files need `--spaces` (the default). Use `--no-files`,
+  `--no-project-files` or `--no-artifacts` (or set `DEPLEXITY_FILES`,
+  `DEPLEXITY_PROJECT_FILES` or `DEPLEXITY_ARTIFACTS` to `false`) to skip them.
+
+Download links are requested from Perplexity just before each file is
+downloaded, because they expire. The files themselves come from Perplexity's
+storage (Amazon S3) without your session cookie.
 
 #### Incremental PDF export
 
@@ -203,6 +263,10 @@ deplexity-export/
 ├── thread_index.json          # Cached thread list (for resumable exports)
 ├── profile/
 │   └── user.json
+├── artifacts/                 # Generated artifacts (images, charts, apps, ...)
+│   ├── index.json             # Every artifact, its thread, and its saved file or link
+│   └── <type>/
+│       └── <date>-<name>
 ├── account/                   # Account-wide data (not tied to any space)
 │   ├── account.json           # Global skills metadata (referenced bodies below)
 │   ├── global-skills.md       # Global skills overview (Markdown)
@@ -215,6 +279,7 @@ deplexity-export/
 │       ├── space.json         # Incl. AI instructions, suggested queries, primers, skills metadata
 │       ├── skills/            # Attached skills' SKILL.md bodies (referenced by space.json)
 │       │   └── <skill-name>.md
+│       ├── files/             # The space's project files, original names and folders
 │       └── threads/           # Self-contained copies of this space's threads
 │           └── <thread-slug>-<thread-id>/
 │               ├── thread.json
@@ -247,7 +312,10 @@ Account-wide **global skills** apply to every request regardless of space, so th
 For automation, `manifest.json` reports `threads_complete`, `expected_threads`,
 and `failed_threads`. Each failure includes its thread UUID, optional title, stage
 (`fetch`, `write`, or `load`), and error message. `counts.threads` remains the
-number of threads present in the current export.
+number of threads present in the current export. Failed space, skill, project file
+and artifact items are in `failed_sections` (with `sections_complete: false`),
+files over `--max-file-size` in `skipped_files`, and `counts.project_files` /
+`counts.artifacts` give the number of project files saved and artifacts listed.
 
 ---
 
@@ -335,7 +403,8 @@ Key design decisions:
 - Export files follow your umask, and a file that is replaced keeps its current permissions. A new output folder is created private (`0700`); an existing one is not changed, but Deplexity warns if other users can read it. On Windows these modes do not set ACLs, so rely on the folder location there
 - No credentials are ever logged or transmitted to third parties
 - Requests to Perplexity use the same TLS fingerprint and headers as a real Chrome session
-- Skill bodies are downloaded from the pre-signed storage URLs (Amazon S3) that Perplexity returns; these fetches deliberately carry **no** session cookie or Perplexity headers, so your credentials are never sent off-platform
+- Skill bodies, project files and artifacts are downloaded from the pre-signed storage URLs (Amazon S3) that Perplexity returns; these fetches deliberately carry **no** session cookie or Perplexity headers, so your credentials are never sent off-platform
+- File and folder names from Perplexity are cleaned before use, and every file is written through a handle rooted at the export folder, so a name such as `../x` cannot write outside it
 
 ---
 

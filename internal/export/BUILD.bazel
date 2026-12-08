@@ -4,6 +4,7 @@ go_library(
     name = "export",
     srcs = [
         "atomic.go",
+        "files.go",
         "json.go",
         "markdown.go",
         "pdf.go",
@@ -26,6 +27,7 @@ go_test(
     name = "export_test",
     srcs = [
         "atomic_unix_test.go",
+        "files_test.go",
         "json_test.go",
         "markdown_test.go",
         "pdf_fingerprint_test.go",

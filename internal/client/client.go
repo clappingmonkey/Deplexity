@@ -13,9 +13,13 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"regexp"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
+	"unicode"
+	"unicode/utf16"
 	"unicode/utf8"
 
 	utls "github.com/refraction-networking/utls"
@@ -219,31 +223,12 @@ func (c *Client) GetRawURL(ctx context.Context, rawURL string) ([]byte, error) {
 	// are always served from https pre-signed storage URLs. Redirects are held
 	// to the same rule by checkRedirect. This is not full SSRF hardening (no
 	// private-IP filtering), which is out of scope for a personal export CLI.
-	u, err := url.Parse(rawURL)
+	label, err := checkRawURL(rawURL)
 	if err != nil {
-		return nil, errors.New("invalid skill body URL")
-	}
-	label := redactURL(u)
-	if u.Scheme != "https" || u.Host == "" {
-		return nil, fmt.Errorf("refusing to fetch non-https or hostless URL %s", label)
+		return nil, err
 	}
 
-	resp, err := c.do(ctx, requestSpec{ //nolint:bodyclose // closed by the deferred drainAndClose below
-		label: label,
-		// S3 rate limits are independent of Perplexity's and must not perturb
-		// its adaptive delay; pacing still applies so one client stays polite
-		// across mixed traffic.
-		adaptive: false,
-		newRequest: func(ctx context.Context) (*http.Request, error) {
-			req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
-			if err != nil {
-				return nil, err
-			}
-			req.Header.Set("User-Agent", UserAgent)
-			req.Header.Set("Accept", "*/*")
-			return req, nil
-		},
-	})
+	resp, err := c.do(ctx, rawURLRequest(label, rawURL, false)) //nolint:bodyclose // closed by the deferred drainAndClose below
 	if err != nil {
 		return nil, err
 	}
@@ -259,6 +244,48 @@ func (c *Client) GetRawURL(ctx context.Context, rawURL string) ([]byte, error) {
 	return body, nil
 }
 
+// checkRawURL refuses anything that is not an absolute https URL with a host
+// and returns the URL without its query and fragment for errors and logs.
+func checkRawURL(rawURL string) (string, error) {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return "", errors.New("invalid download URL")
+	}
+	label := redactURL(u)
+	if u.Scheme != "https" || u.Host == "" {
+		return "", fmt.Errorf("refusing to fetch non-https or hostless URL %s", label)
+	}
+	return label, nil
+}
+
+// rawURLRequest describes a GET of a pre-signed third-party URL: no session
+// cookie, Origin or API headers. S3 rate limits are independent of
+// Perplexity's and must not perturb its adaptive delay; pacing still applies
+// so one client stays polite across mixed traffic.
+func rawURLRequest(label, rawURL string, stream bool) requestSpec {
+	return requestSpec{
+		label:    label,
+		adaptive: false,
+		stream:   stream,
+		newRequest: func(ctx context.Context) (*http.Request, error) {
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+			if err != nil {
+				return nil, err
+			}
+			req.Header.Set("User-Agent", UserAgent)
+			req.Header.Set("Accept", "*/*")
+			return req, nil
+		},
+	}
+}
+
+// streamResponseTimeout bounds one attempt of a stream request until its
+// response is returned, redirects included (non-stream requests have the
+// client's overall Timeout instead).
+var streamResponseTimeout = 60 * time.Second
+
+var errStreamResponseTimeout = errors.New("no response in time")
+
 // requestSpec describes one logical request for do.
 type requestSpec struct {
 	// label identifies the request in errors and logs. It must not contain
@@ -266,6 +293,9 @@ type requestSpec struct {
 	label string
 	// adaptive updates the shared adaptive delay on 429 responses.
 	adaptive bool
+	// stream lifts the overall request timeout so a large body can be read
+	// for as long as it keeps arriving. The caller must bound the read.
+	stream bool
 	// newRequest builds a fresh request for each attempt.
 	newRequest func(context.Context) (*http.Request, error)
 }
@@ -282,19 +312,46 @@ func (c *Client) do(ctx context.Context, spec requestSpec) (*http.Response, erro
 			return nil, err
 		}
 
-		req, err := spec.newRequest(ctx)
-		if err != nil {
-			return nil, fmt.Errorf("could not create request for %s: %w", spec.label, err)
+		hc, reqCtx := c.http, ctx
+		cancelAttempt := context.CancelCauseFunc(func(error) {})
+		var deadline *time.Timer
+		if spec.stream {
+			streaming := *c.http
+			streaming.Timeout = 0
+			hc = &streaming
+			// Without the client timeout nothing else bounds what happens
+			// before the response is returned, such as net/http draining a
+			// redirect body that never arrives. The deadline is stopped once
+			// the response is here; the caller bounds the body.
+			reqCtx, cancelAttempt = context.WithCancelCause(ctx)
+			deadline = time.AfterFunc(streamResponseTimeout, func() { cancelAttempt(errStreamResponseTimeout) })
 		}
 
-		resp, err := c.http.Do(req)
+		req, err := spec.newRequest(reqCtx)
 		if err != nil {
+			cancelAttempt(nil)
+			return nil, fmt.Errorf("could not create request for %s: %w", spec.label, err)
+		}
+		resp, err := hc.Do(req)
+		if deadline != nil {
+			deadline.Stop()
+		}
+		// A returned response keeps reqCtx (its body is read under it; it
+		// ends with ctx). Every other path cancels it.
+		if err != nil {
+			timedOut := errors.Is(context.Cause(reqCtx), errStreamResponseTimeout)
+			cancelAttempt(nil)
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				return nil, ctxErr
 			}
 			err = redactURLError(err)
+			// A refused redirect stays permanent even when the deadline
+			// fired while net/http was draining its body.
 			if isPermanentTransportError(err) {
 				return nil, fmt.Errorf("request to %s failed: %w", spec.label, err)
+			}
+			if timedOut {
+				err = fmt.Errorf("no response within %s: %w", streamResponseTimeout, errStreamResponseTimeout)
 			}
 			netAttempt++
 			if netAttempt > maxNetworkRetries {
@@ -316,7 +373,14 @@ func (c *Client) do(ctx context.Context, spec requestSpec) (*http.Response, erro
 			return resp, nil
 		}
 
-		drainAndClose(resp.Body)
+		if spec.stream {
+			// No overall timeout bounds a drain here, so a body that never
+			// arrives could block forever. Closing gives up the connection.
+			_ = resp.Body.Close()
+		} else {
+			drainAndClose(resp.Body)
+		}
+		cancelAttempt(nil)
 		if resp.StatusCode == http.StatusTooManyRequests && spec.adaptive {
 			c.onRateLimited()
 		}
@@ -428,10 +492,52 @@ func bodyReadError(label string, limit int64, err error) error {
 }
 
 // readErrorSnippet returns up to maxErrorBody bytes of an error response as
-// trimmed, valid UTF-8.
+// trimmed, valid UTF-8, with the query and fragment of any URL removed (an API
+// may echo a pre-signed URL from the request back in its error).
 func readErrorSnippet(body io.Reader) string {
 	data, _ := io.ReadAll(io.LimitReader(body, maxErrorBody))
-	return strings.TrimSpace(strings.ToValidUTF8(string(data), string(utf8.RuneError)))
+	snippet := strings.TrimSpace(strings.ToValidUTF8(string(data), string(utf8.RuneError)))
+	// JSON may spell any character as \uXXXX, so "\u003f" would hide a query
+	// from the pattern. Decode those first.
+	snippet = jsonUnicodeEscape.ReplaceAllStringFunc(snippet, decodeJSONEscape)
+	return snippetURLPattern.ReplaceAllStringFunc(snippet, redactSnippetURL)
+}
+
+var jsonUnicodeEscape = regexp.MustCompile(`\\u[0-9a-fA-F]{4}`)
+
+// decodeJSONEscape turns one \uXXXX escape into its character. Surrogates
+// and control characters become U+FFFD, which never hides a URL delimiter.
+func decodeJSONEscape(esc string) string {
+	n, err := strconv.ParseUint(esc[2:], 16, 16)
+	r := rune(n)
+	if err != nil || utf16.IsSurrogate(r) || unicode.IsControl(r) {
+		return string(utf8.RuneError)
+	}
+	return string(r)
+}
+
+// snippetURLPattern matches an absolute URL in free text, also inside JSON
+// strings where slashes may be escaped.
+var snippetURLPattern = regexp.MustCompile(`(?i)[a-z][a-z0-9+.-]*:(?:\\?/){2}[^\s"'<>]*`)
+
+// redactSnippetURL drops the userinfo, query and fragment of a URL found by
+// snippetURLPattern. Anything after an @ is kept, so an @ in the path loses
+// the part before it, which only errs towards hiding more.
+func redactSnippetURL(u string) string {
+	rest := u[strings.Index(u, ":")+1:]
+	scheme := u[:len(u)-len(strings.TrimLeft(rest, `\/`))]
+	rest = u[len(scheme):]
+	redacted := false
+	if i := strings.IndexAny(rest, "?#"); i >= 0 {
+		rest, redacted = rest[:i], true
+	}
+	if i := strings.LastIndexByte(rest, '@'); i >= 0 {
+		rest, redacted = rest[i+1:], true
+	}
+	if redacted {
+		rest += "[redacted]"
+	}
+	return scheme + rest
 }
 
 // drainAndClose discards up to maxDrainBody of a body, then closes it. An

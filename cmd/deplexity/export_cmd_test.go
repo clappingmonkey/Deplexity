@@ -86,6 +86,40 @@ func TestPDFTimeoutDefault(t *testing.T) {
 	}
 }
 
+func TestFileFlagsParse(t *testing.T) {
+	for _, env := range []string{"DEPLEXITY_MAX_FILE_SIZE", "DEPLEXITY_FILES", "DEPLEXITY_PROJECT_FILES", "DEPLEXITY_ARTIFACTS"} {
+		t.Setenv(env, "")
+		_ = os.Unsetenv(env)
+	}
+	for args, want := range map[string]int64{"": 1 << 30, "--max-file-size 200MB": 200e6, "--max-file-size 0": 0} {
+		var cli CLI
+		parser, err := kong.New(&cli)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := parser.Parse(append([]string{"export"}, strings.Fields(args)...)); err != nil {
+			t.Fatalf("%q: %v", args, err)
+		}
+		if int64(cli.Export.MaxFileSize) != want || !cli.Export.wantArtifacts() {
+			t.Errorf("%q: MaxFileSize = %d, want %d", args, cli.Export.MaxFileSize, want)
+		}
+	}
+	var cli CLI
+	parser, err := kong.New(&cli)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := parser.Parse([]string{"export", "--no-files"}); err != nil {
+		t.Fatal(err)
+	}
+	if cli.Export.wantArtifacts() || cli.Export.wantProjectFiles() {
+		t.Error("--no-files left downloads on")
+	}
+	if _, err := parser.Parse([]string{"export", "--max-file-size", "lots"}); err == nil {
+		t.Error("invalid --max-file-size accepted")
+	}
+}
+
 func TestExportHelpExplainsIncrementalPDF(t *testing.T) {
 	var cli CLI
 	var out bytes.Buffer

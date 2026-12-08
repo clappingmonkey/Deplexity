@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"time"
 
 	"github.com/clappingmonkey/deplexity/internal/export"
@@ -48,7 +49,12 @@ func (cmd *ExportCmd) fetchThreadIndex(ctx context.Context, jsonExp *export.JSON
 		if err != nil {
 			return nil, err
 		}
-		if indexServableFromCache(index) {
+		if indexServableFromCache(index) && cmd.wantArtifacts() && !hasContextUUIDs(index.Threads) {
+			// Written before artifacts were exported: without context UUIDs
+			// no artifact can be matched to its thread. Listing again is
+			// cheap and fills them in; cached details are reused.
+			fmt.Println("Cached thread list has no artifact links yet; listing threads again")
+		} else if indexServableFromCache(index) {
 			fmt.Printf("Using cached thread list (%d threads, fetched %s ago)\n", index.Total, time.Since(index.FetchedAt).Round(time.Minute))
 			return index.Threads, nil
 		}
@@ -147,6 +153,12 @@ func indexServableFromCache(index *models.ThreadIndex) bool {
 		time.Since(index.FetchedAt) < 24*time.Hour
 }
 
+// hasContextUUIDs reports whether any ref knows its thread's context UUID.
+// Indexes from builds before artifact export have none.
+func hasContextUUIDs(refs []models.ThreadRef) bool {
+	return slices.ContainsFunc(refs, func(r models.ThreadRef) bool { return r.ContextUUID != "" })
+}
+
 // finalizeIndex persists a fully-listed thread index, marking it complete only
 // when it actually contains threads. A half-valid session can make the list
 // endpoint return an empty result with no error; marking that complete would
@@ -161,7 +173,7 @@ func finalizeIndex(jsonExp *export.JSONExporter, index *models.ThreadIndex) erro
 func buildRefsFromThreads(threads []models.Thread) []models.ThreadRef {
 	refs := make([]models.ThreadRef, 0, len(threads))
 	for _, t := range threads {
-		refs = append(refs, models.ThreadRef{UUID: t.UUID, Slug: t.Slug, Title: t.Title, SpaceUUID: t.SpaceUUID, SpaceKnown: true, UpdatedAt: t.UpdatedAt})
+		refs = append(refs, models.ThreadRef{UUID: t.UUID, Slug: t.Slug, Title: t.Title, SpaceUUID: t.SpaceUUID, ContextUUID: t.ContextUUID, SpaceKnown: true, UpdatedAt: t.UpdatedAt})
 	}
 	return refs
 }
@@ -310,6 +322,10 @@ func applyThreadRefMetadata(thread *models.Thread, ref models.ThreadRef) bool {
 	// removed from its space; an older ref without SpaceKnown is not.
 	if (ref.SpaceKnown || ref.SpaceUUID != "") && thread.SpaceUUID != ref.SpaceUUID {
 		thread.SpaceUUID = ref.SpaceUUID
+		changed = true
+	}
+	if ref.ContextUUID != "" && thread.ContextUUID != ref.ContextUUID {
+		thread.ContextUUID = ref.ContextUUID
 		changed = true
 	}
 	if !ref.UpdatedAt.IsZero() && thread.UpdatedAt.IsZero() {

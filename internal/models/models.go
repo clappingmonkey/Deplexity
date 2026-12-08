@@ -15,16 +15,22 @@ type User struct {
 
 // Thread represents a conversation thread.
 type Thread struct {
-	UUID         string    `json:"uuid"`
-	Slug         string    `json:"slug"`
-	Title        string    `json:"title"`
-	CreatedAt    time.Time `json:"created_at"`
-	UpdatedAt    time.Time `json:"updated_at"`
-	SpaceUUID    string    `json:"space_uuid,omitempty"`
-	Entries      []Entry   `json:"entries,omitempty"`
-	Bookmarked   bool      `json:"bookmarked,omitempty"`
-	Complete     bool      `json:"complete"`
-	CacheVersion int       `json:"cache_version,omitempty"`
+	UUID      string    `json:"uuid"`
+	Slug      string    `json:"slug"`
+	Title     string    `json:"title"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+	SpaceUUID string    `json:"space_uuid,omitempty"`
+	// ContextUUID is the thread's context UUID from the listing, which
+	// generated artifacts refer to (it differs from UUID).
+	ContextUUID string  `json:"context_uuid,omitempty"`
+	Entries     []Entry `json:"entries,omitempty"`
+	// Artifacts are the thread's generated files, attached for rendering
+	// only. artifacts/index.json is their exported record.
+	Artifacts    []Artifact `json:"-"`
+	Bookmarked   bool       `json:"bookmarked,omitempty"`
+	Complete     bool       `json:"complete"`
+	CacheVersion int        `json:"cache_version,omitempty"`
 	// NextCursor is the pagination cursor to resume from when Complete is
 	// false. The entries already fetched are persisted alongside it.
 	NextCursor string `json:"next_cursor,omitempty"`
@@ -85,6 +91,56 @@ type Space struct {
 
 	// Skills attached to this space (scope == "collection").
 	Skills []Skill `json:"skills,omitempty"`
+
+	// Files are the space's uploaded project files.
+	Files []ProjectFile `json:"files,omitempty"`
+}
+
+// ProjectFile is a file uploaded to a space.
+type ProjectFile struct {
+	// Path is the file's path in the space as the API reports it.
+	Path        string `json:"path"`
+	Size        int64  `json:"size"`
+	ContentType string `json:"content_type,omitempty"`
+	// File is where the file was saved, relative to the export folder, with
+	// forward slashes. Empty when it was not downloaded.
+	File string `json:"file,omitempty"`
+}
+
+// Artifact is a file or link Perplexity generated in a thread (images,
+// documents, apps, charts and so on).
+type Artifact struct {
+	ID        string    `json:"id"`
+	Type      string    `json:"type"`
+	Filename  string    `json:"filename,omitempty"`
+	Caption   string    `json:"caption,omitempty"`
+	CreatedAt time.Time `json:"created_at,omitzero"`
+	// ContextUUID matches Thread.ContextUUID of the thread it came from.
+	ContextUUID string `json:"context_uuid,omitempty"`
+	EntryUUID   string `json:"entry_uuid,omitempty"`
+	SpaceUUID   string `json:"space_uuid,omitempty"`
+	// ThreadUUID is the exported thread it belongs to, when that is known.
+	ThreadUUID string `json:"thread_uuid,omitempty"`
+	ThreadPath string `json:"thread_path,omitempty"`
+	// URL is the target of a link-only artifact (external link, pull
+	// request), which has no file to download.
+	URL string `json:"url,omitempty"`
+	// File is where the artifact was saved, relative to the export folder,
+	// with forward slashes. Empty when it was not downloaded.
+	File string `json:"file,omitempty"`
+	Size int64  `json:"size,omitempty"`
+	// Location is the API's signed storage location. It expires and carries
+	// credentials, so it is never written out.
+	Location string `json:"-"`
+}
+
+// SkippedFile is a project file or artifact that was deliberately not
+// downloaded, for example because it is larger than --max-file-size.
+type SkippedFile struct {
+	Section string `json:"section"`
+	Item    string `json:"item"`
+	Size    int64  `json:"size,omitempty"`
+	Reason  string `json:"reason"`
 }
 
 // Primer is a primer entry on a space (grouped queries by type).
@@ -135,9 +191,12 @@ type ExportManifest struct {
 	FailedThreads   []ThreadExportFailure `json:"failed_threads,omitempty"`
 	// SectionsComplete is false when spaces, space details, skills or global
 	// skills could only be exported in part; FailedSections lists what failed.
-	SectionsComplete bool              `json:"sections_complete"`
-	FailedSections   []SectionFailure  `json:"failed_sections,omitempty"`
-	ThreadIndex      map[string]string `json:"thread_index,omitempty"` // uuid -> slug
+	SectionsComplete bool             `json:"sections_complete"`
+	FailedSections   []SectionFailure `json:"failed_sections,omitempty"`
+	// SkippedFiles were left out on purpose (size limit); they do not make
+	// the export incomplete.
+	SkippedFiles []SkippedFile     `json:"skipped_files,omitempty"`
+	ThreadIndex  map[string]string `json:"thread_index,omitempty"` // uuid -> slug
 }
 
 // SectionFailure identifies a non-thread part of the export that failed. The
@@ -157,6 +216,10 @@ const (
 	SectionGlobalSkills = "global_skills"
 	// SectionFormat is an output format (json, markdown, pdf) that failed.
 	SectionFormat = "format"
+	// SectionProjectFiles is a space's file list or one of its files.
+	SectionProjectFiles = "project_files"
+	// SectionArtifacts is the artifact list or one artifact.
+	SectionArtifacts = "artifacts"
 )
 
 // ThreadExportFailure identifies a thread that could not be exported during a run.
@@ -180,6 +243,8 @@ type ExportCounts struct {
 	Bookmarks    int `json:"bookmarks"`
 	Sources      int `json:"sources"`
 	GlobalSkills int `json:"global_skills"`
+	ProjectFiles int `json:"project_files"`
+	Artifacts    int `json:"artifacts"`
 }
 
 // ThreadIndex holds the cached list of thread UUIDs for resumable export.
@@ -203,6 +268,7 @@ type ThreadRef struct {
 	Slug          string    `json:"slug,omitempty"`
 	Title         string    `json:"title"`
 	SpaceUUID     string    `json:"space_uuid,omitempty"`
+	ContextUUID   string    `json:"context_uuid,omitempty"`
 	UpdatedAt     time.Time `json:"updated_at"`
 	RetryRequired bool      `json:"retry_required,omitempty"`
 	// FetchedUpdatedAt is the list UpdatedAt the cached detail was fetched

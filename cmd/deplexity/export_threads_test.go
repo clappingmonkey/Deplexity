@@ -236,6 +236,40 @@ func TestFetchThreadIndexServesCompleteCacheWithoutListing(t *testing.T) {
 	}
 }
 
+// An index from before artifact export has no context UUIDs, so artifacts
+// could not be linked to threads. With artifacts on it is listed again once;
+// the new listing carries them and is then served from cache.
+func TestFetchThreadIndexRelistsIndexWithoutContextUUIDs(t *testing.T) {
+	jsonExp := &export.JSONExporter{OutputDir: t.TempDir()}
+	if err := jsonExp.SaveThreadIndex(&models.ThreadIndex{
+		Threads:   []models.ThreadRef{{UUID: "t1", Slug: "s"}},
+		Total:     1,
+		FetchedAt: time.Now().UTC(),
+		Complete:  true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	lists := 0
+	list := func(context.Context, func(int)) ([]models.Thread, error) {
+		lists++
+		return []models.Thread{{UUID: "t1", Slug: "s", ContextUUID: "ctx-1"}}, nil
+	}
+
+	noArtifacts := &ExportCmd{Files: true, Artifacts: false}
+	if _, err := noArtifacts.fetchThreadIndex(context.Background(), jsonExp, list); err != nil || lists != 0 {
+		t.Fatalf("without artifacts: lists = %d, err = %v", lists, err)
+	}
+
+	cmd := &ExportCmd{Files: true, Artifacts: true}
+	refs, err := cmd.fetchThreadIndex(context.Background(), jsonExp, list)
+	if err != nil || lists != 1 || refs[0].ContextUUID != "ctx-1" {
+		t.Fatalf("lists = %d, refs = %+v, err = %v", lists, refs, err)
+	}
+	if _, err := cmd.fetchThreadIndex(context.Background(), jsonExp, list); err != nil || lists != 1 {
+		t.Fatalf("relisted again: lists = %d, err = %v", lists, err)
+	}
+}
+
 func TestFetchThreadIndexRefreshBypassesCompleteCacheAndDemotesOnError(t *testing.T) {
 	jsonExp := &export.JSONExporter{OutputDir: t.TempDir()}
 	index := &models.ThreadIndex{

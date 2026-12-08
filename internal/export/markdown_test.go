@@ -334,3 +334,54 @@ func TestMarkdownTimestampsAreUTC(t *testing.T) {
 		t.Errorf("markdown does not show the UTC time:\n%s", data)
 	}
 }
+
+func TestMarkdownThreadListsArtifacts(t *testing.T) {
+	tmpDir := t.TempDir()
+	exp := &MarkdownExporter{OutputDir: tmpDir}
+	thread := models.Thread{
+		UUID:  "uuid-art",
+		Slug:  "art",
+		Title: "Artifacts",
+		Artifacts: []models.Artifact{
+			{ID: "a1", Type: "GENERATED_IMAGE", Filename: "cat #1.png", Caption: "A cat", File: "artifacts/generated_image/2026-01-02-cat #1.png"},
+			{ID: "a2", Type: "EXTERNAL_URL", Caption: "Docs", URL: "https://example.test/docs"},
+			{ID: "a3", Type: "CHART", Filename: "big.csv"},
+		},
+	}
+	if err := exp.ExportThread(&thread); err != nil {
+		t.Fatal(err)
+	}
+	space := models.Space{UUID: "space-uuid", Name: "S", ThreadUUIDs: []string{thread.UUID}, Files: []models.ProjectFile{{Path: "a.txt", File: "x"}}}
+	if err := exp.ExportSpaces(context.Background(), []models.Space{space}, []models.Thread{thread}); err != nil {
+		t.Fatal(err)
+	}
+
+	read := func(parts ...string) string {
+		data, err := os.ReadFile(filepath.Join(append([]string{tmpDir}, parts...)...))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	threadDir := threadDirName(thread.Slug, thread.UUID)
+	spaceDir := spaceDirNames([]models.Space{space})[0]
+
+	canonical := read("threads", threadDir, "thread.md")
+	for _, want := range []string{
+		"## Artifacts",
+		"- [cat #1.png](../../artifacts/generated_image/2026-01-02-cat%20%231.png) — generated image: A cat",
+		"- [Docs](https://example.test/docs) — external url",
+		"- big.csv (not downloaded) — chart",
+	} {
+		if !strings.Contains(canonical, want) {
+			t.Errorf("thread.md missing %q:\n%s", want, canonical)
+		}
+	}
+	// The space copy is two folders deeper.
+	if copied := read("spaces", spaceDir, "threads", threadDir, "thread.md"); !strings.Contains(copied, "](../../../../artifacts/generated_image/") {
+		t.Errorf("space copy links:\n%s", copied)
+	}
+	if spacesMD := read("spaces", "spaces.md"); !strings.Contains(spacesMD, "- **Files:** [files]("+spaceDir+"/files/) (1)") {
+		t.Errorf("spaces.md missing files link:\n%s", spacesMD)
+	}
+}
