@@ -130,66 +130,11 @@ func (cmd *ExportCmd) exportFiles(ctx context.Context, src fileSource, spaces []
 	result := &fileExport{}
 	maxBytes := int64(cmd.MaxFileSize)
 
-	if cmd.wantProjectFiles() && len(spaces) > 0 {
-		cmd.section("Listing project files...")
-		count, total, failed := 0, int64(0), 0
-		for i := range spaces {
-			if spaces[i].UUID == "" {
-				continue
-			}
-			files, err := src.listProjectFiles(ctx, spaces[i].UUID)
-			if err != nil {
-				if api.IsFatal(err) {
-					return nil, err
-				}
-				issues.Add(models.SectionProjectFiles, spaces[i].Name, err)
-				failed++
-				continue
-			}
-			// Non-nil marks the space as listed, so its file index is
-			// updated even when it has no files left.
-			if files == nil {
-				files = []models.ProjectFile{}
-			}
-			spaces[i].Files = files
-			for _, f := range files {
-				count++
-				total += f.Size
-			}
-		}
-		summary := fmt.Sprintf("%d files, %s", count, formatBytes(total))
-		if failed > 0 {
-			summary += fmt.Sprintf(" (%d spaces could not be listed)", failed)
-		}
-		cmd.sectionResult(os.Stdout, summary)
+	artifacts, artifactsListed, err := cmd.listFiles(ctx, src, spaces, issues)
+	if err != nil {
+		return nil, err
 	}
-
-	artifactsListed := false
-	if cmd.wantArtifacts() {
-		cmd.section("Listing artifacts...")
-		artifacts, err := src.listArtifacts(ctx)
-		if err != nil {
-			if api.IsFatal(err) {
-				return nil, err
-			}
-			cmd.sectionResult(os.Stderr, "skipped")
-			issues.Add(models.SectionArtifacts, "", err)
-		} else {
-			artifactsListed = true
-			slices.SortStableFunc(artifacts, func(a, b models.Artifact) int {
-				return cmp.Or(a.CreatedAt.Compare(b.CreatedAt), cmp.Compare(a.ID, b.ID))
-			})
-			links := 0
-			for _, a := range artifacts {
-				if api.LinkOnlyArtifact(a.Type) {
-					links++
-				}
-			}
-			cmd.sectionResult(os.Stdout, fmt.Sprintf("%d artifacts (%d links only; sizes are known only after download)", len(artifacts), links))
-			result.artifacts = artifacts
-		}
-	}
-
+	result.artifacts = artifacts
 	if !cmd.wantProjectFiles() && !artifactsListed {
 		return result, nil
 	}
@@ -219,6 +164,71 @@ func (cmd *ExportCmd) exportFiles(ctx context.Context, src fileSource, spaces []
 		}
 	}
 	return result, nil
+}
+
+// listFiles lists each space's project files into spaces[i].Files (non-nil
+// once listed) and the artifacts in creation order, printing counts and
+// sizes. listed reports whether the artifact listing succeeded. Failures go
+// to issues; fatal errors are returned.
+func (cmd *ExportCmd) listFiles(ctx context.Context, src fileSource, spaces []models.Space, issues *api.Issues) (artifacts []models.Artifact, listed bool, err error) {
+	if cmd.wantProjectFiles() && len(spaces) > 0 {
+		cmd.section("Listing project files...")
+		count, total, failed := 0, int64(0), 0
+		for i := range spaces {
+			if spaces[i].UUID == "" {
+				continue
+			}
+			files, err := src.listProjectFiles(ctx, spaces[i].UUID)
+			if err != nil {
+				if api.IsFatal(err) {
+					return nil, false, err
+				}
+				issues.Add(models.SectionProjectFiles, spaces[i].Name, err)
+				failed++
+				continue
+			}
+			// Non-nil marks the space as listed, so its file index is
+			// updated even when it has no files left.
+			if files == nil {
+				files = []models.ProjectFile{}
+			}
+			spaces[i].Files = files
+			for _, f := range files {
+				count++
+				total += f.Size
+			}
+		}
+		summary := fmt.Sprintf("%d files, %s", count, formatBytes(total))
+		if failed > 0 {
+			summary += fmt.Sprintf(" (%d spaces could not be listed)", failed)
+		}
+		cmd.sectionResult(os.Stdout, summary)
+	}
+
+	if cmd.wantArtifacts() {
+		cmd.section("Listing artifacts...")
+		artifacts, err = src.listArtifacts(ctx)
+		if err != nil {
+			if api.IsFatal(err) {
+				return nil, false, err
+			}
+			cmd.sectionResult(os.Stderr, "skipped")
+			issues.Add(models.SectionArtifacts, "", err)
+			return nil, false, nil
+		}
+		slices.SortStableFunc(artifacts, func(a, b models.Artifact) int {
+			return cmp.Or(a.CreatedAt.Compare(b.CreatedAt), cmp.Compare(a.ID, b.ID))
+		})
+		links := 0
+		for _, a := range artifacts {
+			if api.LinkOnlyArtifact(a.Type) {
+				links++
+			}
+		}
+		cmd.sectionResult(os.Stdout, fmt.Sprintf("%d artifacts (%d links only; sizes are known only after download)", len(artifacts), links))
+		listed = true
+	}
+	return artifacts, listed, nil
 }
 
 // downloadTally counts what happened to each file for the summary line.
@@ -312,6 +322,48 @@ func byPath(files []models.ProjectFile) []int {
 	return order
 }
 
+// spaceFilesPlan is what a run does with one space's listed files, indexed
+// like the listing. tooLarge, upToDate and pending are in API path order.
+type spaceFilesPlan struct {
+	planned  []string // local path before placement
+	rels     []string // placed local path
+	tooLarge []int
+	upToDate []int
+	pending  []int
+}
+
+// planSpaceFiles places each file of one space and decides whether it is
+// over the cap, already saved, or to be downloaded. It only reads the disk;
+// root may be nil when the output folder does not exist yet.
+func (cmd *ExportCmd) planSpaceFiles(root *os.Root, placer *export.Placer, dir string, files []models.ProjectFile, previous *export.ProjectFileIndex, maxBytes int64) spaceFilesPlan {
+	// A saved file is reused only for the original path it was saved
+	// for: names that clean up alike can map a new file onto it.
+	saved := make(map[string]models.ProjectFile, len(previous.Files))
+	for _, f := range previous.Files {
+		if f.File != "" {
+			saved[f.Path] = f
+		}
+	}
+	local := export.ProjectFilePaths(files)
+	plan := spaceFilesPlan{planned: make([]string, len(files)), rels: make([]string, len(files))}
+	for _, j := range byPath(files) {
+		f := files[j]
+		if maxBytes > 0 && f.Size > maxBytes {
+			plan.tooLarge = append(plan.tooLarge, j)
+			continue
+		}
+		plan.planned[j] = path.Join(dir, local[j])
+		plan.rels[j] = placer.Place(plan.planned[j], f.Path)
+		placer.Use(plan.rels[j])
+		if prev, ok := saved[f.Path]; ok && !cmd.RefreshFiles && prev.File == plan.rels[j] && prev.Size == f.Size && export.FileUpToDate(root, plan.rels[j], f.Size) {
+			plan.upToDate = append(plan.upToDate, j)
+			continue
+		}
+		plan.pending = append(plan.pending, j)
+	}
+	return plan
+}
+
 func (cmd *ExportCmd) downloadProjectFiles(ctx context.Context, src fileSource, root *os.Root, spaces []models.Space, maxBytes int64, issues *api.Issues, result *fileExport) error {
 	dirs := export.SpaceFileDirs(spaces)
 	var tally downloadTally
@@ -330,40 +382,21 @@ func (cmd *ExportCmd) downloadProjectFiles(ctx context.Context, src fileSource, 
 		if len(files) == 0 && len(previous.Files) == 0 {
 			continue
 		}
-		// A saved file is reused only for the original path it was saved
-		// for: names that clean up alike can map a new file onto it.
-		saved := make(map[string]models.ProjectFile, len(previous.Files))
-		for _, f := range previous.Files {
-			if f.File != "" {
-				saved[f.Path] = f
-			}
-		}
 		if len(files) > 0 && !started {
 			fmt.Println("Downloading project files...")
 			started = true
 		}
-		local := export.ProjectFilePaths(files)
 		placer := export.NewPlacer(root, dirs[i])
-		planned := make([]string, len(files))
-		rels := make([]string, len(files))
-		var pending []int
-		for _, j := range byPath(files) {
-			f := &files[j]
-			if maxBytes > 0 && f.Size > maxBytes {
-				result.skipped = append(result.skipped, models.SkippedFile{Section: models.SectionProjectFiles, Item: spaces[i].Name + "/" + f.Path, Size: f.Size, Reason: reasonTooLarge})
-				tally.skipped++
-				continue
-			}
-			planned[j] = path.Join(dirs[i], local[j])
-			rels[j] = placer.Place(planned[j], f.Path)
-			placer.Use(rels[j])
-			if prev, ok := saved[f.Path]; ok && !cmd.RefreshFiles && prev.File == rels[j] && prev.Size == f.Size && export.FileUpToDate(root, rels[j], f.Size) {
-				f.File = rels[j]
-				tally.upToDate++
-				continue
-			}
-			pending = append(pending, j)
+		plan := cmd.planSpaceFiles(root, placer, dirs[i], files, previous, maxBytes)
+		for _, j := range plan.tooLarge {
+			result.skipped = append(result.skipped, models.SkippedFile{Section: models.SectionProjectFiles, Item: spaces[i].Name + "/" + files[j].Path, Size: files[j].Size, Reason: reasonTooLarge})
+			tally.skipped++
 		}
+		for _, j := range plan.upToDate {
+			files[j].File = plan.rels[j]
+			tally.upToDate++
+		}
+		planned, rels, pending := plan.planned, plan.rels, plan.pending
 		targets := make([]string, len(pending))
 		for k, j := range pending {
 			targets[k] = rels[j]
@@ -440,44 +473,69 @@ func (cmd *ExportCmd) downloadProjectFiles(ctx context.Context, src fileSource, 
 	return nil
 }
 
+// artifactsPlan is what a run does with the listed artifacts, indexed like
+// the listing. Link-only artifacts and those without a location are never
+// up to date and are not targets.
+type artifactsPlan struct {
+	saved    map[string]models.Artifact // previous index entries with a file, by ID
+	planned  []string                   // local path before placement
+	paths    []string                   // placed local path
+	upToDate []bool
+	tooLarge []bool   // saved before, but larger than maxBytes (sizes are known only once saved)
+	targets  []string // paths that will be written
+}
+
+// planArtifacts places each downloadable artifact and decides whether it is
+// already saved, or saved but over maxBytes. It only reads the disk; root may
+// be nil when the output folder does not exist yet.
+func (cmd *ExportCmd) planArtifacts(root *os.Root, placer *export.Placer, artifacts []models.Artifact, previous *export.ArtifactIndex, maxBytes int64) artifactsPlan {
+	plan := artifactsPlan{
+		saved:    make(map[string]models.Artifact, len(previous.Artifacts)),
+		paths:    export.ArtifactPaths(artifacts),
+		upToDate: make([]bool, len(artifacts)),
+		tooLarge: make([]bool, len(artifacts)),
+	}
+	for _, a := range previous.Artifacts {
+		if a.File != "" {
+			plan.saved[a.ID] = a
+		}
+	}
+	plan.planned = slices.Clone(plan.paths)
+	for i, a := range artifacts {
+		if api.LinkOnlyArtifact(a.Type) || a.Location == "" {
+			continue
+		}
+		plan.paths[i] = placer.Place(plan.paths[i], a.ID)
+		placer.Use(plan.paths[i])
+		if prev, ok := plan.saved[a.ID]; ok && !cmd.RefreshFiles && prev.File == plan.paths[i] && export.FileUpToDate(root, plan.paths[i], prev.Size) {
+			if maxBytes > 0 && prev.Size > maxBytes {
+				plan.tooLarge[i] = true
+			} else {
+				plan.upToDate[i] = true
+			}
+			continue
+		}
+		plan.targets = append(plan.targets, plan.paths[i])
+	}
+	return plan
+}
+
 func (cmd *ExportCmd) downloadArtifacts(ctx context.Context, src fileSource, root *os.Root, artifacts []models.Artifact, maxBytes int64, issues *api.Issues, result *fileExport) error {
 	previous, err := export.LoadArtifactIndex(root)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Warning: %v; downloading all artifacts again\n", err)
 		previous = &export.ArtifactIndex{}
 	}
-	saved := make(map[string]models.Artifact, len(previous.Artifacts))
-	for _, a := range previous.Artifacts {
-		if a.File != "" {
-			saved[a.ID] = a
-		}
-	}
-
-	paths := export.ArtifactPaths(artifacts)
-	planned := slices.Clone(paths)
 	placer := export.NewPlacer(root, path.Dir(export.ArtifactIndexFile))
+	plan := cmd.planArtifacts(root, placer, artifacts, previous, maxBytes)
+	saved, paths, planned, upToDate, targets := plan.saved, plan.paths, plan.planned, plan.upToDate, plan.targets
 	var tally downloadTally
 	var failed []failedArtifact
 	started := false
 
 	// Every downloadable artifact that is not up to date may be
 	// overwritten below; records for those paths are released first (see
-	// claims). The loop below uses the up-to-date answers from here.
-	upToDate := make([]bool, len(artifacts))
-	var targets []string
-	for i := range artifacts {
-		a := &artifacts[i]
-		if api.LinkOnlyArtifact(a.Type) || a.Location == "" {
-			continue
-		}
-		paths[i] = placer.Place(paths[i], a.ID)
-		placer.Use(paths[i])
-		if prev, ok := saved[a.ID]; ok && !cmd.RefreshFiles && prev.File == paths[i] && export.FileUpToDate(root, paths[i], prev.Size) {
-			upToDate[i] = true
-			continue
-		}
-		targets = append(targets, paths[i])
-	}
+	// claims). The loop below uses the up-to-date answers from the plan.
 	kept := &claims[models.Artifact]{
 		records: previous.Artifacts,
 		file:    func(a models.Artifact) string { return a.File },
@@ -524,13 +582,13 @@ func (cmd *ExportCmd) downloadArtifacts(ctx context.Context, src fileSource, roo
 			continue
 		}
 		rel := paths[i]
+		if plan.tooLarge[i] {
+			result.skipped = append(result.skipped, models.SkippedFile{Section: models.SectionArtifacts, Item: item, Size: saved[a.ID].Size, Reason: reasonTooLarge})
+			tally.skipped++
+			continue
+		}
 		if upToDate[i] {
 			prev := saved[a.ID]
-			if maxBytes > 0 && prev.Size > maxBytes {
-				result.skipped = append(result.skipped, models.SkippedFile{Section: models.SectionArtifacts, Item: item, Size: prev.Size, Reason: reasonTooLarge})
-				tally.skipped++
-				continue
-			}
 			a.File, a.Size = rel, prev.Size
 			tally.upToDate++
 			continue
