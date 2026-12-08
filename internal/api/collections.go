@@ -34,6 +34,35 @@ type enricher interface {
 // aborting the whole export, so a single broken space never loses the rest of
 // the data.
 func ListCollections(ctx context.Context, c *client.Client, issues *Issues) ([]models.Space, error) {
+	items, err := listSpaceItems(ctx, c)
+	if err != nil {
+		return nil, err
+	}
+	return enrichSpaces(ctx, c, items, issues)
+}
+
+// ListSpaces lists the spaces without their per-space detail and skills
+// (one request), for a dry run.
+func ListSpaces(ctx context.Context, c getter) ([]models.Space, error) {
+	items, err := listSpaceItems(ctx, c)
+	if err != nil {
+		return nil, err
+	}
+	var spaces []models.Space
+	seenUUIDs := make(map[string]bool, len(items))
+	for _, item := range items {
+		if item.UUID != "" {
+			if seenUUIDs[item.UUID] {
+				continue
+			}
+			seenUUIDs[item.UUID] = true
+		}
+		spaces = append(spaces, spaceFromItem(item))
+	}
+	return spaces, nil
+}
+
+func listSpaceItems(ctx context.Context, c getter) ([]SpaceItem, error) {
 	var raw SpacesResponse
 	path := fmt.Sprintf("/rest/spaces?version=%s&source=default", apiVersion)
 	if err := c.Get(ctx, path, &raw); err != nil {
@@ -47,8 +76,17 @@ func ListCollections(ctx context.Context, c *client.Client, issues *Issues) ([]m
 	allItems = append(allItems, raw.InvitedSpaces...)
 	allItems = append(allItems, raw.SavedSpaces...)
 	allItems = append(allItems, raw.OrganizationSpaces...)
+	return allItems, nil
+}
 
-	return enrichSpaces(ctx, c, allItems, issues)
+func spaceFromItem(item SpaceItem) models.Space {
+	return models.Space{
+		UUID:      item.UUID,
+		Name:      item.Title,
+		Slug:      item.Slug,
+		Emoji:     item.Emoji,
+		UpdatedAt: parseTime(item.Updated),
+	}
 }
 
 // enrichSpaces converts raw space list items into domain models and enriches
@@ -73,13 +111,7 @@ func enrichSpaces(ctx context.Context, c enricher, items []SpaceItem, issues *Is
 			}
 			seenUUIDs[item.UUID] = true
 		}
-		space := models.Space{
-			UUID:      item.UUID,
-			Name:      item.Title,
-			Slug:      item.Slug,
-			Emoji:     item.Emoji,
-			UpdatedAt: parseTime(item.Updated),
-		}
+		space := spaceFromItem(item)
 
 		item := fmt.Sprintf("space %q (%s)", space.Name, space.Slug)
 

@@ -496,3 +496,20 @@ func TestEnrichSpacesPropagatesCancellation(t *testing.T) {
 		t.Errorf("err = %v, want context.Canceled to propagate", err)
 	}
 }
+
+func TestListSpacesMakesOneRequest(t *testing.T) {
+	m := &mockEnricher{responses: map[string]string{
+		"/rest/spaces": `{"private_spaces":[{"uuid":"s1","title":"Mine","slug":"mine"}],
+			"shared_spaces":[{"uuid":"s1","title":"Mine","slug":"mine"},{"uuid":"s2","title":"Team","slug":"team"}]}`,
+	}}
+	spaces, err := ListSpaces(context.Background(), m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(spaces) != 2 || spaces[0].UUID != "s1" || spaces[1].Name != "Team" {
+		t.Errorf("spaces = %+v", spaces)
+	}
+	if len(m.paths) != 1 || len(m.rawURLs) != 0 {
+		t.Errorf("requests = %v %v, want only the list", m.paths, m.rawURLs)
+	}
+}

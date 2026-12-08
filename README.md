@@ -112,6 +112,9 @@ deplexity export -f pdf
 # Export all formats
 deplexity export -f json -f markdown -f pdf
 
+# Show what an export would fetch, download and render, and write nothing
+deplexity export -n                    # or --dry-run; works with every other flag
+
 # Re-fetch thread index even if a cached one exists
 deplexity export --refresh
 
@@ -141,6 +144,18 @@ deplexity export -f pdf --force-pdf
 ```
 
 Run `deplexity export --help` for the full flag list.
+
+`--dry-run` (`-n`) prints what the same command would do, with the sizes the
+listings give: threads to fetch (new or changed) and threads already saved,
+spaces, project files to download with their sizes, files over
+`--max-file-size`, artifacts to download (their sizes are known only after
+download), and PDFs to render (for a changed thread that is known only after
+fetching it). Without `-v` each list shows the first 20 items.
+Besides the usual session check it makes only listing requests (threads,
+spaces, project files, artifacts), never fetches thread details, download
+links or files, and writes nothing: not
+even the output folder, the thread index or `manifest.json`. A listing that
+fails makes it exit non-zero.
 
 Each PDF is rendered in an isolated helper process. Ctrl+C terminates active PDF
 renderers, and a renderer that exceeds `--pdf-timeout` is killed so one

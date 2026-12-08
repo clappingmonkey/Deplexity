@@ -68,7 +68,11 @@ func main() {
 	cli.Export.verbose = cli.Verbose
 
 	err := kctx.Run()
-	if msg, code, ok := canceledExit(ctx, err, kctx.Command()); ok {
+	command := kctx.Command()
+	if cli.Export.DryRun {
+		command = dryRunCommand
+	}
+	if msg, code, ok := canceledExit(ctx, err, command); ok {
 		fmt.Fprintln(os.Stderr, msg)
 		os.Exit(code)
 	}
@@ -116,9 +120,16 @@ func onlyCanceled(err error) bool {
 	return err == context.Canceled //nolint:errorlint // identity on purpose, see above
 }
 
+// dryRunCommand stands for `export --dry-run` in canceledMessage: it saves
+// nothing, so there is no progress to resume.
+const dryRunCommand = "export --dry-run"
+
 // canceledMessage is what the CLI prints instead of "context canceled" when
 // the user stopped a command.
 func canceledMessage(command string) string {
+	if command == dryRunCommand {
+		return "Dry run canceled; nothing was written."
+	}
 	switch strings.Fields(command + " x")[0] {
 	case "export":
 		return "Export canceled. Run the same command again to resume from saved progress."

@@ -5,6 +5,7 @@ go_library(
     srcs = [
         "cli_output.go",
         "export_cmd.go",
+        "export_dryrun.go",
         "export_files.go",
         "export_format.go",
         "export_threads.go",
@@ -77,6 +78,7 @@ go_test(
     srcs = [
         "cli_output_test.go",
         "export_cmd_test.go",
+        "export_dryrun_test.go",
         "export_files_test.go",
         "export_format_test.go",
         "export_threads_test.go",

@@ -100,7 +100,9 @@ func (cmd *ExportCmd) freshListThreads(ctx context.Context, jsonExp *export.JSON
 	if err != nil {
 		index.Threads = mergeIncompleteThreadRefs(refs, previous)
 		index.Total = len(index.Threads)
-		_ = jsonExp.SaveThreadIndex(index)
+		if !cmd.DryRun {
+			_ = jsonExp.SaveThreadIndex(index)
+		}
 		return nil, err
 	}
 	index.Threads = refs
@@ -112,6 +114,9 @@ func (cmd *ExportCmd) freshListThreads(ctx context.Context, jsonExp *export.JSON
 		fmt.Printf("\rFetching thread list... %d threads found\n", len(threads))
 	}
 
+	if cmd.DryRun {
+		return refs, nil
+	}
 	if err := finalizeIndex(jsonExp, index); err != nil {
 		return nil, err
 	}

@@ -41,6 +41,8 @@ type ExportCmd struct {
 	Artifacts    bool     `help:"Download generated artifacts (images, documents, apps, charts, ...)." default:"true" negatable:"" env:"DEPLEXITY_ARTIFACTS"`
 	MaxFileSize  byteSize `help:"Skip project files and artifacts larger than this, e.g. 500MB or 2GiB (default: ${default}; 0 = no limit)." default:"1GiB" name:"max-file-size" placeholder:"SIZE" env:"DEPLEXITY_MAX_FILE_SIZE"`
 
+	DryRun bool `short:"n" name:"dry-run" help:"Show what would be fetched, downloaded and rendered, with known sizes, and write nothing."`
+
 	verbose bool // set by main before Run
 }
 
@@ -50,7 +52,9 @@ func (cmd *ExportCmd) Help() string {
 
 Use --force-pdf to re-render every PDF. --refresh re-fetches thread data but does not by itself re-render unchanged PDFs.
 
-Files uploaded to spaces are saved under spaces/<space>/files/ with their original folders and names. Generated artifacts (images, documents, apps, charts, ...) are saved under artifacts/<type>/ and listed in artifacts/index.json and in each thread's Markdown. These downloads can make an export much bigger; use --no-files, --no-project-files, --no-artifacts or --max-file-size to limit them. Files already on disk with the same size are not downloaded again. Files over --max-file-size are listed under skipped_files in manifest.json.`
+Files uploaded to spaces are saved under spaces/<space>/files/ with their original folders and names. Generated artifacts (images, documents, apps, charts, ...) are saved under artifacts/<type>/ and listed in artifacts/index.json and in each thread's Markdown. These downloads can make an export much bigger; use --no-files, --no-project-files, --no-artifacts or --max-file-size to limit them. Files already on disk with the same size are not downloaded again. Files over --max-file-size are listed under skipped_files in manifest.json.
+
+Use --dry-run (-n) to see what the same command would fetch, download and render, with known sizes. It only lists, and writes nothing.`
 }
 
 func (cmd *ExportCmd) Run(ctx context.Context) error {
@@ -78,6 +82,13 @@ func (cmd *ExportCmd) Run(ctx context.Context) error {
 	defer c.Close()
 	c.SetDelay(delay)
 	c.SetVerbose(cmd.verbose)
+
+	if cmd.DryRun {
+		if _, err := api.ValidateSession(ctx, c); err != nil {
+			return err
+		}
+		return cmd.dryRun(ctx, clientDryRunSource(c))
+	}
 
 	jsonExp := &export.JSONExporter{OutputDir: cmd.Output}
 
