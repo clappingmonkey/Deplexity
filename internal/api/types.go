@@ -157,6 +157,82 @@ type SkillDetailInner struct {
 	UpdatedAt   string            `json:"updated_at"`
 }
 
+// --- Project files: /rest/collections/{uuid}/project_files/... ---
+
+// ProjectFilesTreeResponse is the shape of GET
+// /rest/collections/{uuid}/project_files/tree?path=<dir>.
+type ProjectFilesTreeResponse struct {
+	Entries           []ProjectFileEntry `json:"entries"`
+	NextCursor        *string            `json:"next_cursor"`
+	TotalFileCount    int                `json:"total_file_count"`
+	TotalStorageBytes int64              `json:"total_storage_bytes"`
+}
+
+// ProjectFileEntry is one file or folder in a project files listing. Path is
+// relative to the space, without a leading slash.
+type ProjectFileEntry struct {
+	Kind              string `json:"kind"`
+	Name              string `json:"name"`
+	Path              string `json:"path"`
+	Size              int64  `json:"size"`
+	ContentType       string `json:"content_type"`
+	HasSubdirectories bool   `json:"has_subdirectories"`
+}
+
+// ProjectFileDownloadResponse is the shape of POST
+// /rest/collections/{uuid}/project_files/download_url.
+type ProjectFileDownloadResponse struct {
+	SignedURL string `json:"signed_url"`
+	ExpiresAt string `json:"expires_at"`
+}
+
+// --- Artifacts: POST /rest/assets/search ---
+
+// AssetSearchRequest is the body of POST /rest/assets/search.
+type AssetSearchRequest struct {
+	AssetType string  `json:"asset_type"`
+	Limit     int     `json:"limit"`
+	Cursor    *string `json:"cursor"`
+}
+
+// AssetSearchResponse is the shape of POST /rest/assets/search.
+type AssetSearchResponse struct {
+	Entries    []AssetEntry `json:"entries"`
+	NextCursor *string      `json:"next_cursor"`
+}
+
+// AssetEntry wraps one asset in the search results.
+type AssetEntry struct {
+	Asset Asset `json:"asset"`
+}
+
+// Asset is a generated artifact. Location is a signed storage URL (or the
+// target of a link-only asset); CreatedAt is in Unix seconds.
+type Asset struct {
+	AssetID          string  `json:"asset_id"`
+	AssetType        string  `json:"asset_type"`
+	Filename         string  `json:"filename"`
+	Caption          string  `json:"caption"`
+	ContextUUID      string  `json:"context_uuid"`
+	EntryUUID        string  `json:"entry_uuid"`
+	CollectionUUID   *string `json:"collection_uuid"`
+	CreatedAt        float64 `json:"created_at"`
+	DeleteState      string  `json:"delete_state"`
+	Location         string  `json:"location"`
+	SourceThreadPath string  `json:"source_thread_path"`
+}
+
+// AssetDownloadRequest is the body of POST /rest/deeper-research/download-asset.
+type AssetDownloadRequest struct {
+	URL      string `json:"url"`
+	Filename string `json:"filename"`
+}
+
+// AssetDownloadResponse is the shape of POST /rest/deeper-research/download-asset.
+type AssetDownloadResponse struct {
+	FileURL string `json:"file_url"`
+}
+
 // --- Thread Detail: GET /rest/thread/{uuid} ---
 
 // ThreadDetailResponse is the shape of GET /rest/thread/{uuid}.

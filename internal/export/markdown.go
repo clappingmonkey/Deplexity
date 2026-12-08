@@ -1,6 +1,7 @@
 package export
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"net/url"
@@ -20,11 +21,13 @@ type MarkdownExporter struct {
 // ExportThread writes a single thread as a formatted Markdown file.
 func (e *MarkdownExporter) ExportThread(thread *models.Thread) error {
 	dir := e.threadDir(thread)
-	return writeThreadMarkdown(dir, thread)
+	return writeThreadMarkdown(dir, "../..", thread)
 }
 
 // writeThreadMarkdown writes a thread as Markdown into the given directory.
-func writeThreadMarkdown(dir string, thread *models.Thread) error {
+// toRoot is the relative path from that directory back to the export folder,
+// used to link the thread's saved artifacts.
+func writeThreadMarkdown(dir, toRoot string, thread *models.Thread) error {
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return fmt.Errorf("could not create thread directory: %w", err)
 	}
@@ -86,6 +89,11 @@ func writeThreadMarkdown(dir string, thread *models.Thread) error {
 		}
 	}
 
+	if len(thread.Artifacts) > 0 && len(thread.Entries) > 0 {
+		sb.WriteString("---\n\n")
+	}
+	writeArtifactList(&sb, toRoot, thread.Artifacts)
+
 	path := filepath.Join(dir, "thread.md")
 	if err := writeBytes(path, []byte(sb.String())); err != nil {
 		return fmt.Errorf("could not write markdown file: %w", err)
@@ -118,6 +126,9 @@ func (e *MarkdownExporter) ExportSpaces(ctx context.Context, spaces []models.Spa
 		fmt.Fprintf(&sb, "- **UUID:** %s\n", space.UUID)
 		if len(space.ThreadUUIDs) > 0 {
 			fmt.Fprintf(&sb, "- **Threads:** %d\n", len(space.ThreadUUIDs))
+		}
+		if saved := savedFileCount(space.Files); saved > 0 {
+			fmt.Fprintf(&sb, "- **Files:** %s (%d)\n", markdownLink("files", localLink(spaceDirs[spaceIndex], "files")+"/"), saved)
 		}
 
 		if len(space.SuggestedQueries) > 0 {
@@ -189,7 +200,7 @@ func (e *MarkdownExporter) ExportSpaces(ctx context.Context, spaces []models.Spa
 				continue
 			}
 			threadDir := filepath.Join(spaceDir, "threads", threadDirName(thread.Slug, thread.UUID))
-			if err := writeThreadMarkdown(threadDir, thread); err != nil {
+			if err := writeThreadMarkdown(threadDir, "../../../..", thread); err != nil {
 				return err
 			}
 		}
@@ -279,6 +290,59 @@ func (e *MarkdownExporter) ExportAccount(account *models.Account) error {
 		return fmt.Errorf("could not write global skills markdown: %w", err)
 	}
 	return nil
+}
+
+// writeArtifactList appends the thread's artifacts: saved files are linked
+// relative to the thread's folder, link-only artifacts link to their target,
+// and the rest are listed by name.
+func writeArtifactList(sb *strings.Builder, toRoot string, artifacts []models.Artifact) {
+	if len(artifacts) == 0 {
+		return
+	}
+	sb.WriteString("## Artifacts\n\n")
+	for _, a := range artifacts {
+		name := cmp.Or(a.Filename, a.Caption, a.ID)
+		switch {
+		case a.File != "":
+			sb.WriteString("- " + markdownLink(name, toRoot+"/"+localLink(a.File)))
+		case a.URL != "":
+			sb.WriteString("- " + markdownLink(name, a.URL))
+		default:
+			sb.WriteString("- " + markdownText(name) + " (not downloaded)")
+		}
+		kind := strings.ReplaceAll(strings.ToLower(a.Type), "_", " ")
+		if kind != "" {
+			sb.WriteString(" — " + markdownText(kind))
+		}
+		if a.Caption != "" && a.Caption != name {
+			sb.WriteString(": " + markdownText(a.Caption))
+		}
+		sb.WriteString("\n")
+	}
+}
+
+// savedFileCount counts the project files that were saved to disk.
+func savedFileCount(files []models.ProjectFile) int {
+	n := 0
+	for _, f := range files {
+		if f.File != "" {
+			n++
+		}
+	}
+	return n
+}
+
+// localLink joins forward-slash path parts into a relative link target,
+// percent-encoding each component so names with spaces, '#', '?' or '%'
+// still point at the file.
+func localLink(parts ...string) string {
+	segments := strings.Split(path.Join(parts...), "/")
+	for i, s := range segments {
+		if s != ".." && s != "." {
+			segments[i] = url.PathEscape(s)
+		}
+	}
+	return strings.Join(segments, "/")
 }
 
 // threadDir returns the output directory for a thread.

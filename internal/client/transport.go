@@ -56,6 +56,9 @@ func newChromeTransportWithConfig(tmpl *utls.Config) *chromeTransport {
 		MaxIdleConnsPerHost:   4,
 		IdleConnTimeout:       90 * time.Second,
 		ExpectContinueTimeout: 1 * time.Second,
+		// Streamed downloads have no overall timeout, so a server that
+		// accepts the request but never answers must still time out.
+		ResponseHeaderTimeout: 30 * time.Second,
 		HTTP2: &http.HTTP2Config{
 			SendPingTimeout: 30 * time.Second,
 			PingTimeout:     15 * time.Second,

@@ -72,9 +72,10 @@ func ListThreads(ctx context.Context, c poster, onProgress func(int)) ([]models.
 			newCount++
 
 			thread := models.Thread{
-				UUID:  t.UUID,
-				Title: t.Title,
-				Slug:  t.Slug,
+				UUID:        t.UUID,
+				Title:       t.Title,
+				Slug:        t.Slug,
+				ContextUUID: t.ContextUUID,
 			}
 			if t.Collection != nil {
 				thread.SpaceUUID = t.Collection.UUID
@@ -187,6 +188,7 @@ func GetThread(ctx context.Context, c getter, uuid string, resume *models.Thread
 		thread.CreatedAt = resume.CreatedAt
 		thread.UpdatedAt = resume.UpdatedAt
 		thread.SpaceUUID = resume.SpaceUUID
+		thread.ContextUUID = resume.ContextUUID
 		thread.Bookmarked = resume.Bookmarked
 		thread.Entries = append(thread.Entries, resume.Entries...)
 		for _, e := range thread.Entries {
@@ -224,6 +226,9 @@ func GetThread(ctx context.Context, c getter, uuid string, resume *models.Thread
 		for _, e := range page.Entries {
 			if e.BookmarkState == bookmarkStateBookmarked {
 				thread.Bookmarked = true
+			}
+			if thread.ContextUUID == "" {
+				thread.ContextUUID = e.ContextUUID
 			}
 			entry := toEntry(e)
 			key := entryKey(entry)

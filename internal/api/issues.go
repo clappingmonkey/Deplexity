@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"log"
+	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/clappingmonkey/deplexity/internal/client"
 	"github.com/clappingmonkey/deplexity/internal/models"
@@ -25,15 +28,27 @@ type Issues struct {
 	list []models.SectionFailure
 }
 
+// DisplayText makes text from the API safe to print to a terminal: control
+// and bidi formatting characters, which could move the cursor or rewrite
+// earlier output, are shown as U+FFFD.
+func DisplayText(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r) {
+			return utf8.RuneError
+		}
+		return r
+	}, strings.ToValidUTF8(s, string(utf8.RuneError)))
+}
+
 // Add logs a warning and records the failure.
 func (i *Issues) Add(section, item string, err error) {
 	if err == nil {
 		return
 	}
 	if item != "" {
-		log.Printf("warning: %s %s: %v", section, item, err)
+		log.Printf("warning: %s %s: %s", section, DisplayText(item), DisplayText(err.Error()))
 	} else {
-		log.Printf("warning: %s: %v", section, err)
+		log.Printf("warning: %s: %s", section, DisplayText(err.Error()))
 	}
 	if i != nil {
 		i.list = append(i.list, models.SectionFailure{Section: section, Item: item, Error: err.Error()})

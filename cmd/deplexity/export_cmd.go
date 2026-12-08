@@ -17,21 +17,29 @@ import (
 
 var (
 	errIncompleteThreadExport = errors.New("thread export incomplete")
-	errIncompleteSections     = errors.New("space or skill export incomplete")
+	errIncompleteSections     = errors.New("export incomplete")
 )
 
 // ExportCmd handles data export.
 type ExportCmd struct {
-	Output     string        `short:"o" default:"deplexity-export" help:"Output directory."`
-	Format     []string      `short:"f" default:"json,markdown" help:"Export formats (json, markdown, pdf)." enum:"json,markdown,pdf"`
-	Threads    bool          `help:"Export threads." default:"true" negatable:""`
-	Spaces     bool          `help:"Export spaces/collections." default:"true" negatable:""`
-	Profile    bool          `help:"Export user profile." default:"true" negatable:""`
-	Delay      int           `help:"Delay between API requests in milliseconds." default:"500"`
-	Refresh    bool          `help:"Re-fetch the thread list and updated thread details." default:"false"`
-	PDFWorkers int           `help:"Number of parallel workers for PDF generation (0 = auto-detect CPU count)." default:"0" name:"pdf-workers"`
-	PDFTimeout time.Duration `help:"Maximum time to render one PDF (0 disables)." default:"30m" name:"pdf-timeout"`
-	ForcePDF   bool          `help:"Re-render every PDF, even if its content and the PDF layout are unchanged (up-to-date PDFs are skipped by default)." default:"false" name:"force-pdf"`
+	Output  string   `short:"o" default:"deplexity-export" help:"Output directory."`
+	Format  []string `short:"f" default:"json,markdown" help:"Export formats (json, markdown, pdf)." enum:"json,markdown,pdf"`
+	Threads bool     `help:"Export threads." default:"true" negatable:""`
+	Spaces  bool     `help:"Export spaces/collections." default:"true" negatable:""`
+	Profile bool     `help:"Export user profile." default:"true" negatable:""`
+	Delay   int      `help:"Delay between API requests in milliseconds." default:"500"`
+	Refresh bool     `help:"Re-fetch the thread list and updated thread details." default:"false"`
+	// RefreshFiles exists because the API gives no hash or modification
+	// time: a file changed upstream without changing size looks up to date.
+	RefreshFiles bool          `name:"refresh-files" help:"Download project files and artifacts again even when a file of the same size is already saved." default:"false" env:"DEPLEXITY_REFRESH_FILES"`
+	PDFWorkers   int           `help:"Number of parallel workers for PDF generation (0 = auto-detect CPU count)." default:"0" name:"pdf-workers"`
+	PDFTimeout   time.Duration `help:"Maximum time to render one PDF (0 disables)." default:"30m" name:"pdf-timeout"`
+	ForcePDF     bool          `help:"Re-render every PDF, even if its content and the PDF layout are unchanged (up-to-date PDFs are skipped by default)." default:"false" name:"force-pdf"`
+
+	Files        bool     `help:"Download project files and artifacts (--no-files skips both)." default:"true" negatable:"" env:"DEPLEXITY_FILES"`
+	ProjectFiles bool     `help:"Download files uploaded to spaces (needs --spaces)." default:"true" negatable:"" name:"project-files" env:"DEPLEXITY_PROJECT_FILES"`
+	Artifacts    bool     `help:"Download generated artifacts (images, documents, apps, charts, ...)." default:"true" negatable:"" env:"DEPLEXITY_ARTIFACTS"`
+	MaxFileSize  byteSize `help:"Skip project files and artifacts larger than this, e.g. 500MB or 2GiB (default: ${default}; 0 = no limit)." default:"1GiB" name:"max-file-size" placeholder:"SIZE" env:"DEPLEXITY_MAX_FILE_SIZE"`
 
 	verbose bool // set by main before Run
 }
@@ -40,7 +48,9 @@ type ExportCmd struct {
 func (cmd *ExportCmd) Help() string {
 	return `PDF export is incremental. A thread's PDF is re-rendered only when the content it shows (title, date, questions, answers, models, source titles and domains) or the PDF layout or renderer version changed. The fingerprint of each rendered PDF is stored next to it in threads/<thread>/.thread.pdf.fingerprint.
 
-Use --force-pdf to re-render every PDF. --refresh re-fetches thread data but does not by itself re-render unchanged PDFs.`
+Use --force-pdf to re-render every PDF. --refresh re-fetches thread data but does not by itself re-render unchanged PDFs.
+
+Files uploaded to spaces are saved under spaces/<space>/files/ with their original folders and names. Generated artifacts (images, documents, apps, charts, ...) are saved under artifacts/<type>/ and listed in artifacts/index.json and in each thread's Markdown. These downloads can make an export much bigger; use --no-files, --no-project-files, --no-artifacts or --max-file-size to limit them. Files already on disk with the same size are not downloaded again. Files over --max-file-size are listed under skipped_files in manifest.json.`
 }
 
 func (cmd *ExportCmd) Run(ctx context.Context) error {
@@ -51,6 +61,9 @@ func (cmd *ExportCmd) Run(ctx context.Context) error {
 	}
 	if cmd.PDFTimeout < 0 {
 		return fmt.Errorf("--pdf-timeout must be non-negative")
+	}
+	if cmd.MaxFileSize < 0 {
+		return fmt.Errorf("--max-file-size must be non-negative")
 	}
 
 	session, err := auth.LoadSession()
@@ -194,6 +207,18 @@ func (cmd *ExportCmd) Run(ctx context.Context) error {
 		}
 	}
 
+	// === Project files and artifacts ===
+	// Downloaded before the formats, which link to the saved files.
+	files, err := cmd.exportFiles(ctx, clientFileSource(c), spaces, threads, issues)
+	if err != nil {
+		return err
+	}
+	newManifest := func(sections []models.SectionFailure) *models.ExportManifest {
+		manifest := buildManifest(cmd.Format, threads, threadRefs, spaces, account, threadFailures, sections)
+		addFileResults(manifest, spaces, files)
+		return manifest
+	}
+
 	// === Phase 3: Format export ===
 	for _, format := range cmd.Format {
 		// A canceled run must not go on to the next format, and must never
@@ -209,8 +234,7 @@ func (cmd *ExportCmd) Run(ctx context.Context) error {
 			// Replace any manifest of an earlier run, which would still
 			// describe a finished export.
 			sections := append(issues.List(), models.SectionFailure{Section: models.SectionFormat, Item: format, Error: err.Error()})
-			manifest := buildManifest(cmd.Format, threads, threadRefs, spaces, account, threadFailures, sections)
-			return errors.Join(err, finalizeExport(ctx, jsonExp, manifest))
+			return errors.Join(err, finalizeExport(ctx, jsonExp, newManifest(sections)))
 		}
 	}
 
@@ -230,9 +254,7 @@ func (cmd *ExportCmd) Run(ctx context.Context) error {
 
 	// Write the manifest before reporting a partial failure so successful
 	// output remains usable and the incomplete run is machine-detectable.
-	manifest := buildManifest(cmd.Format, threads, threadRefs, spaces, account, threadFailures, issues.List())
-
-	if err := finalizeExport(ctx, jsonExp, manifest); err != nil {
+	if err := finalizeExport(ctx, jsonExp, newManifest(issues.List())); err != nil {
 		return err
 	}
 
@@ -267,7 +289,7 @@ func finalizeExport(ctx context.Context, jsonExp *export.JSONExporter, manifest 
 		errs = append(errs, fmt.Errorf("%w: %d of %d threads failed; re-run the same command to resume", errIncompleteThreadExport, len(manifest.FailedThreads), manifest.ExpectedThreads))
 	}
 	if len(manifest.FailedSections) > 0 {
-		errs = append(errs, fmt.Errorf("%w: %d space or skill items failed; see failed_sections in manifest.json", errIncompleteSections, len(manifest.FailedSections)))
+		errs = append(errs, fmt.Errorf("%w: %d items (spaces, skills, files or artifacts) failed; see failed_sections in manifest.json", errIncompleteSections, len(manifest.FailedSections)))
 	}
 	return errors.Join(errs...)
 }
