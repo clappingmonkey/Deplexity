@@ -152,6 +152,55 @@ func TestDownloadAbortsStalledBody(t *testing.T) {
 	}
 }
 
+// eofOnCancelBody sends a few bytes and then, once the request is canceled,
+// ends with a clean EOF, as a transport can when the cancel races with the
+// read.
+type eofOnCancelBody struct {
+	ctx  context.Context
+	sent bool
+}
+
+func (b *eofOnCancelBody) Read(p []byte) (int, error) {
+	if !b.sent {
+		b.sent = true
+		return copy(p, "partial"), nil
+	}
+	<-b.ctx.Done()
+	return 0, io.EOF
+}
+
+func (b *eofOnCancelBody) Close() error { return nil }
+
+// A stalled download must fail even when the canceled body reports EOF;
+// with no Content-Length nothing else would tell it from a complete file.
+func TestDownloadStallIsNotSuccessWhenBodyEndsCleanly(t *testing.T) {
+	old := downloadIdleTimeout
+	downloadIdleTimeout = 50 * time.Millisecond
+	t.Cleanup(func() { downloadIdleTimeout = old })
+
+	c := &Client{http: &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode:    http.StatusOK,
+			ContentLength: -1,
+			Header:        http.Header{},
+			Body:          &eofOnCancelBody{ctx: r.Context()},
+			Request:       r,
+		}, nil
+	})}}
+
+	var buf bytes.Buffer
+	_, err := c.Download(context.Background(), "https://storage.test/file"+testSignature, &buf, 0)
+	if !errors.Is(err, errDownloadStalled) {
+		t.Fatalf("Download error = %v, want errDownloadStalled", err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	time.AfterFunc(20*time.Millisecond, cancel)
+	if _, err := c.Download(ctx, "https://storage.test/file"+testSignature, &buf, 0); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled Download error = %v, want context.Canceled", err)
+	}
+}
+
 // A body that keeps trickling a few bytes never gets below the idle timeout
 // between reads, but must still be abandoned.
 func TestDownloadAbortsTricklingBody(t *testing.T) {

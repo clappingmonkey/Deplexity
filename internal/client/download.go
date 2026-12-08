@@ -71,6 +71,12 @@ func (c *Client) Download(ctx context.Context, rawURL string, w io.Writer, maxBy
 		body = io.LimitReader(body, maxBytes+1)
 	}
 	n, err := io.Copy(&destWriter{w: w}, body)
+	// A canceled read can end in a clean EOF, which for a body without a
+	// Content-Length looks like a complete file. dctx is only canceled by the
+	// watchdog or the caller before this point, so either way it was cut off.
+	if err == nil {
+		err = context.Cause(dctx)
+	}
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return n, ctxErr
