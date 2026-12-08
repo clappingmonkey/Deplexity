@@ -402,6 +402,10 @@ func (c *Client) do(ctx context.Context, spec requestSpec) (*http.Response, erro
 // newAPIRequest builds a Perplexity API request with browser-like headers and
 // the session cookie.
 func (c *Client) newAPIRequest(ctx context.Context, method, path string, body io.Reader) (*http.Request, error) {
+	// net/http gives redirect requests the original context, so checkRedirect
+	// can tell API requests (cookie, headers, maybe a signed URL in the body)
+	// from raw downloads.
+	ctx = context.WithValue(ctx, apiRequestKey{}, true)
 	req, err := http.NewRequestWithContext(ctx, method, c.baseURL+path, body)
 	if err != nil {
 		return nil, err
@@ -584,13 +588,22 @@ func isCertificateError(err error) bool {
 		errors.As(err, &systemRoots)
 }
 
-// checkRedirect keeps every redirect hop on https with a host.
+// apiRequestKey marks the context of requests built by newAPIRequest.
+type apiRequestKey struct{}
+
+// checkRedirect keeps every redirect hop on https with a host, and API
+// requests on perplexity.ai (or the host they started on). net/http drops
+// the Cookie header on other hosts by itself, but still sends the x-app-*
+// headers, and on 307/308 the request body, to any host.
 func checkRedirect(req *http.Request, via []*http.Request) error {
 	if len(via) >= maxRedirects {
 		return &redirectError{msg: fmt.Sprintf("redirect rejected: stopped after %d redirects", maxRedirects)}
 	}
 	if req.URL.Scheme != "https" || req.URL.Host == "" {
 		return &redirectError{msg: "redirect rejected: refusing non-https or hostless URL " + redactURL(req.URL)}
+	}
+	if req.Context().Value(apiRequestKey{}) != nil && len(via) > 0 && via[0] != nil && !apiRedirectHost(req.URL, via[0].URL) {
+		return &redirectError{msg: "redirect rejected: API request redirected off perplexity.ai to " + redactURL(req.URL)}
 	}
 	// net/http sets Referer to the previous URL, query included, which would
 	// hand a pre-signed signature to the next host.
@@ -602,6 +615,56 @@ func checkRedirect(req *http.Request, via []*http.Request) error {
 		}
 	}
 	return nil
+}
+
+// apiRedirectHost reports whether an API request may follow a redirect to
+// target: perplexity.ai, one of its subdomains, or the host the request
+// started on (tests use a local server). Only plain ASCII DNS names are
+// matched against perplexity.ai, so an IPv6 zone such as
+// [::1%.perplexity.ai], which dials the embedded address, never passes.
+func apiRedirectHost(target, origin *url.URL) bool {
+	host := redirectHostname(target)
+	if host == "" {
+		return false
+	}
+	if host == "perplexity.ai" || (strings.HasSuffix(host, ".perplexity.ai") && dnsName(host)) {
+		return true
+	}
+	return host == redirectHostname(origin)
+}
+
+// redirectHostname is the URL's host without port and trailing dot, with
+// ASCII letters lowercased.
+func redirectHostname(u *url.URL) string {
+	if u == nil {
+		return ""
+	}
+	host := strings.TrimSuffix(u.Hostname(), ".")
+	return strings.Map(func(r rune) rune {
+		if 'A' <= r && r <= 'Z' {
+			return r + ('a' - 'A')
+		}
+		return r
+	}, host)
+}
+
+// dnsName reports whether host is lowercase ASCII labels of letters, digits
+// and hyphens, none of them empty.
+func dnsName(host string) bool {
+	for label := range strings.SplitSeq(host, ".") {
+		if label == "" {
+			return false
+		}
+		for i := 0; i < len(label); i++ {
+			c := label[i]
+			letter := 'a' <= c && c <= 'z'
+			digit := '0' <= c && c <= '9'
+			if !letter && !digit && c != '-' {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // redactURL drops userinfo, query and fragment, which may carry credentials
