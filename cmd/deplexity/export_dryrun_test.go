@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -52,15 +53,27 @@ func dryRunTestSource(t *testing.T, threads []models.Thread, spaces []models.Spa
 func snapshot(t *testing.T, dir string) map[string]string {
 	t.Helper()
 	out := map[string]string{}
-	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+	err := filepath.WalkDir(dir, func(p string, _ fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-		info, err := d.Info()
+		info, err := os.Lstat(p)
 		if err != nil {
 			return err
 		}
-		out[p] = fmt.Sprintf("%v %v %d", info.Mode(), info.ModTime(), info.Size())
+		// A folder's modification time is not compared: NTFS updates the
+		// copy kept in the parent's listing lazily, so merely opening a
+		// folder the export just wrote into can change it. Added or removed
+		// entries show up in the entry count, and files are compared in full.
+		if info.IsDir() {
+			out[p] = info.Mode().String()
+			return nil
+		}
+		data, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		out[p] = fmt.Sprintf("%v %v %d %x", info.Mode(), info.ModTime(), info.Size(), sha256.Sum256(data))
 		return nil
 	})
 	if err != nil {
