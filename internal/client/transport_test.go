@@ -154,6 +154,105 @@ func TestClientRejectsRedirectToHTTP(t *testing.T) {
 	}
 }
 
+func TestClientRejectsAPIRedirectOffPerplexity(t *testing.T) {
+	var calls atomic.Int32
+	srv, _ := newTLSTestServer(t, true, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		http.Redirect(w, r, "https://elsewhere.test/collect?X-Amz-Signature=secret", http.StatusTemporaryRedirect)
+	}))
+
+	waits := 0
+	c := &Client{
+		http:    &http.Client{Transport: trustingTransport(srv), CheckRedirect: checkRedirect},
+		baseURL: srv.URL,
+		retryWait: func(context.Context, time.Duration) error {
+			waits++
+			return nil
+		},
+	}
+
+	err := c.Post(context.Background(), "/rest/deeper-research/download-asset", map[string]string{"url": "signed"}, nil)
+	if !errors.Is(err, errRedirectRejected) {
+		t.Fatalf("Post error = %v, want errRedirectRejected", err)
+	}
+	if msg := err.Error(); !strings.Contains(msg, "off perplexity.ai") || strings.Contains(msg, "secret") {
+		t.Errorf("error = %q, want the off-perplexity.ai reason without the query", msg)
+	}
+	if waits != 0 || calls.Load() != 1 {
+		t.Errorf("waits=%d calls=%d, want a single attempt", waits, calls.Load())
+	}
+}
+
+func TestClientFollowsAPIRedirectOnSameHost(t *testing.T) {
+	srv, _ := newTLSTestServer(t, true, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/start" {
+			http.Redirect(w, r, "/next", http.StatusFound)
+			return
+		}
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	c := &Client{
+		http:    &http.Client{Transport: trustingTransport(srv), CheckRedirect: checkRedirect},
+		baseURL: srv.URL,
+	}
+	var got struct{ OK bool }
+	if err := c.Get(context.Background(), "/start", &got); err != nil || !got.OK {
+		t.Fatalf("Get = %v, %+v; want the redirect followed", err, got)
+	}
+}
+
+func TestCheckRedirectKeepsAPIRequestsOnPerplexity(t *testing.T) {
+	origin, _ := http.NewRequest(http.MethodGet, "https://www.perplexity.ai/rest/thread/x", nil)
+	apiCtx := context.WithValue(context.Background(), apiRequestKey{}, true)
+	local, _ := http.NewRequest(http.MethodGet, "https://127.0.0.1/rest/x", nil)
+	tests := []struct {
+		target string
+		api    bool
+		ok     bool
+		from   *http.Request
+	}{
+		{"https://www.perplexity.ai/rest/other", true, true, nil},
+		{"https://perplexity.ai/rest/other", true, true, nil},
+		{"https://api.PERPLEXITY.ai./rest/other", true, true, nil},
+		{"https://www.perplexity.ai:8443/rest/other", true, true, nil},
+		{"https://evil.test/rest/other", true, false, nil},
+		{"https://perplexity.ai.evil.test/x", true, false, nil},
+		{"https://notperplexity.ai/x", true, false, nil},
+		{"https://www.perplexity.ai@evil.test/x", true, false, nil},
+		{"https://203.0.113.5/x", true, false, nil},
+		// An IPv6 zone is not a DNS label; this dials the embedded address.
+		{"https://[::ffff:203.0.113.5%25.perplexity.ai]/collect", true, false, nil},
+		{"https://[fe80::1%25.perplexity.ai]/collect", true, false, nil},
+		{"https://foo..perplexity.ai/x", true, false, nil},
+		// The host the request started on (tests use local servers).
+		{"https://127.0.0.1:8443/next", true, true, local},
+		{"https://127.0.0.2/next", true, false, local},
+		// Raw downloads (signed storage URLs) may go anywhere on https.
+		{"https://bucket.s3.amazonaws.com/file", false, true, nil},
+	}
+	for _, tt := range tests {
+		ctx := context.Background()
+		if tt.api {
+			ctx = apiCtx
+		}
+		from := origin
+		if tt.from != nil {
+			from = tt.from
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, tt.target, nil)
+		if err != nil {
+			t.Fatalf("NewRequest(%s): %v", tt.target, err)
+		}
+		err = checkRedirect(req, []*http.Request{from})
+		if (err == nil) != tt.ok {
+			t.Errorf("checkRedirect(%s, api=%v) = %v, want ok=%v", tt.target, tt.api, err, tt.ok)
+		}
+		if err != nil && !errors.Is(err, errRedirectRejected) {
+			t.Errorf("checkRedirect(%s) = %v, want errRedirectRejected", tt.target, err)
+		}
+	}
+}
+
 func TestCheckRedirectBoundsChain(t *testing.T) {
 	req, _ := http.NewRequest(http.MethodGet, "https://example.test/next", nil)
 	if err := checkRedirect(req, make([]*http.Request, maxRedirects-1)); err != nil {
