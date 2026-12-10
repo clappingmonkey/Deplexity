@@ -1,5 +1,34 @@
 # Changelog
 
+## [0.6.0](https://github.com/clappingmonkey/Deplexity/compare/v0.5.1...v0.6.0) (2026-12-10)
+
+
+### Features
+
+* add --dry-run to export ([#156](https://github.com/clappingmonkey/Deplexity/issues/156)) ([aba68c7](https://github.com/clappingmonkey/Deplexity/commit/aba68c7994807ef9db42f74c294597a0d284fcb8))
+* export project files and generated artifacts ([#155](https://github.com/clappingmonkey/Deplexity/issues/155)) ([b0c9b18](https://github.com/clappingmonkey/Deplexity/commit/b0c9b183b59cf2905e42c2f4015119fc9eb6f7f6)), closes [#133](https://github.com/clappingmonkey/Deplexity/issues/133)
+
+
+### Bug Fixes
+
+* **auth:** replace rod login with supervised chromedp helper and fix signal handling ([#136](https://github.com/clappingmonkey/Deplexity/issues/136)) ([a7672cf](https://github.com/clappingmonkey/Deplexity/commit/a7672cf42809ded5a84b2142e0e3e562157b9233))
+* **auth:** store sessions privately and check them like export does ([#141](https://github.com/clappingmonkey/Deplexity/issues/141)) ([b27e762](https://github.com/clappingmonkey/Deplexity/commit/b27e7622d1e3a32fbedecb4db498c7c2f1711929))
+* **client:** fail downloads that were cut off ([#158](https://github.com/clappingmonkey/Deplexity/issues/158)) ([59f8408](https://github.com/clappingmonkey/Deplexity/commit/59f84088aa706735e265713a71e87d5286804e0b))
+* **client:** reuse connections, harden redirects and retries ([#131](https://github.com/clappingmonkey/Deplexity/issues/131)) ([53023e8](https://github.com/clappingmonkey/Deplexity/commit/53023e8ce12ad558424547d3025ff9f6da82423e))
+* **cli:** keep -v output readable and report Ctrl+C plainly ([#154](https://github.com/clappingmonkey/Deplexity/issues/154)) ([a357592](https://github.com/clappingmonkey/Deplexity/commit/a3575927d119b548be4041f072ed8977b14e8eda))
+* **deps:** update module github.com/chromedp/cdproto to v0.160.11 ([#138](https://github.com/clappingmonkey/Deplexity/issues/138)) ([c80ffa1](https://github.com/clappingmonkey/Deplexity/commit/c80ffa17d0726e5467ce9bdeec88eae0e2936b5a))
+* **deps:** update module github.com/chromedp/cdproto to v0.160.12 ([#143](https://github.com/clappingmonkey/Deplexity/issues/143)) ([5e5b2e3](https://github.com/clappingmonkey/Deplexity/commit/5e5b2e34a3ddb01bd424c5a99eed45d3ea4df356))
+* **deps:** update module github.com/chromedp/cdproto to v0.160.13 ([#147](https://github.com/clappingmonkey/Deplexity/issues/147)) ([5191c61](https://github.com/clappingmonkey/Deplexity/commit/5191c613dec885c3a2d1e86db10803c8ca10027e))
+* **deps:** update module github.com/chromedp/chromedp to v0.24.1 ([#144](https://github.com/clappingmonkey/Deplexity/issues/144)) ([8496899](https://github.com/clappingmonkey/Deplexity/commit/84968995b04b1fbc3b68cc6b4068c07f8b820202))
+* **deps:** update module github.com/chromedp/chromedp to v0.24.2 ([#148](https://github.com/clappingmonkey/Deplexity/issues/148)) ([92900a0](https://github.com/clappingmonkey/Deplexity/commit/92900a0ca5159135e9a8271ddfc1fd5ff60c725a))
+* **deps:** update module github.com/gpdf-dev/gpdf to v1.0.18 ([#129](https://github.com/clappingmonkey/Deplexity/issues/129)) ([8f7177f](https://github.com/clappingmonkey/Deplexity/commit/8f7177f700764478a45b678669eab413f94ab729))
+* **deps:** update module github.com/gpdf-dev/gpdf to v1.0.19 ([#135](https://github.com/clappingmonkey/Deplexity/issues/135)) ([624f5f0](https://github.com/clappingmonkey/Deplexity/commit/624f5f09599d35cb500e08d2ca6e88280d7e433f))
+* **deps:** update module github.com/gpdf-dev/gpdf to v1.0.20 ([#139](https://github.com/clappingmonkey/Deplexity/issues/139)) ([3a0f344](https://github.com/clappingmonkey/Deplexity/commit/3a0f344b5613b17b1010fb1e7095eb76074c8342))
+* **deps:** update module golang.org/x/net to v0.63.0 ([#125](https://github.com/clappingmonkey/Deplexity/issues/125)) ([f2bd88b](https://github.com/clappingmonkey/Deplexity/commit/f2bd88b2878ea679beb7996454be18501864f98f))
+* **export:** follow the umask for exported files and prune stale space copies ([#151](https://github.com/clappingmonkey/Deplexity/issues/151)) ([4c39a2c](https://github.com/clappingmonkey/Deplexity/commit/4c39a2c48efb1471426d87f7e6f34cf45f0e8b15))
+* **export:** make refresh, resume and partial failures report correctly ([#137](https://github.com/clappingmonkey/Deplexity/issues/137)) ([c1ba07c](https://github.com/clappingmonkey/Deplexity/commit/c1ba07cd8eb5dae15437ad52d229aab716cb2c0d))
+* keep API redirects on perplexity.ai ([#157](https://github.com/clappingmonkey/Deplexity/issues/157)) ([8cd670d](https://github.com/clappingmonkey/Deplexity/commit/8cd670d61e5e8eb9d0434ef69345373173e72717))
+
 ## [0.5.1](https://github.com/clappingmonkey/Deplexity/compare/v0.5.0...v0.5.1) (2026-11-16)
 
 
