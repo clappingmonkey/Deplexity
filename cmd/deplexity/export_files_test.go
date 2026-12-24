@@ -418,6 +418,86 @@ func TestExportFilesRetriesArtifactsWithFreshLocations(t *testing.T) {
 	}
 }
 
+// A per-artifact 403 (ErrNotAuthenticated from download-asset) must NOT abort
+// the export: the artifact is retried with a fresh location, and if it still
+// fails the failure is recorded as an issue while a second, healthy artifact
+// is downloaded normally ("the rest proceeds").
+func TestExportFilesArtifactAuthFailureDoesNotAbort(t *testing.T) {
+	cmd := newFileTestCmd(t)
+	cmd.Spaces = false
+	f := &fakeFiles{contents: map[string]string{"https://dl.test/good": "ok-content"}}
+	src := f.source()
+	listings := 0
+	src.listArtifacts = func(context.Context) ([]models.Artifact, error) {
+		listings++
+		return []models.Artifact{
+			{ID: "bad", Type: "GENERATED_IMAGE", Filename: "bad.png", Location: "loc"},
+			{ID: "good", Type: "GENERATED_IMAGE", Filename: "good.png", Location: "loc"},
+		}, nil
+	}
+	// The download-link endpoint 403s for "bad" on every attempt; "good" resolves.
+	src.artifactURL = func(_ context.Context, a models.Artifact) (string, error) {
+		if a.ID == "bad" {
+			return "", client.ErrNotAuthenticated
+		}
+		return "https://dl.test/good", nil
+	}
+	issues := &api.Issues{}
+	_, err := cmd.exportFiles(context.Background(), src, nil, nil, issues)
+	if err != nil {
+		t.Fatalf("exportFiles = %v, want nil (a per-artifact 403 must not abort)", err)
+	}
+	if listings != 2 {
+		t.Errorf("listArtifacts called %d times, want 2 (initial + retry)", listings)
+	}
+	failures := issues.List()
+	if len(failures) != 1 {
+		t.Fatalf("issues = %d, want exactly 1 failure", len(failures))
+	}
+	if failures[0].Item != "bad.png" {
+		t.Errorf("failure item = %q, want %q", failures[0].Item, "bad.png")
+	}
+	// The healthy artifact must have been downloaded.
+	downloaded := false
+	for _, d := range f.downloads {
+		if d == "https://dl.test/good" {
+			downloaded = true
+		}
+	}
+	if !downloaded {
+		t.Errorf("good artifact was not downloaded; downloads = %v", f.downloads)
+	}
+}
+
+// A dead session (listArtifacts returning ErrNotAuthenticated on the retry
+// re-listing) must still abort the export, even though a per-artifact 403
+// does not.
+func TestExportFilesArtifactDeadSessionAborts(t *testing.T) {
+	cmd := newFileTestCmd(t)
+	cmd.Spaces = false
+	f := &fakeFiles{}
+	src := f.source()
+	listings := 0
+	src.listArtifacts = func(context.Context) ([]models.Artifact, error) {
+		listings++
+		if listings > 1 {
+			return nil, client.ErrNotAuthenticated
+		}
+		return []models.Artifact{{ID: "img", Type: "GENERATED_IMAGE", Filename: "x.png", Location: "loc"}}, nil
+	}
+	src.artifactURL = func(_ context.Context, a models.Artifact) (string, error) {
+		return "", client.ErrNotAuthenticated
+	}
+	issues := &api.Issues{}
+	_, err := cmd.exportFiles(context.Background(), src, nil, nil, issues)
+	if !errors.Is(err, client.ErrNotAuthenticated) {
+		t.Fatalf("exportFiles = %v, want ErrNotAuthenticated (dead session must abort)", err)
+	}
+	if listings != 2 {
+		t.Errorf("listArtifacts called %d times, want 2", listings)
+	}
+}
+
 func TestExportFilesRejectsSizeMismatch(t *testing.T) {
 	cmd := newFileTestCmd(t)
 	cmd.Artifacts = false
@@ -509,15 +589,17 @@ func TestExportFilesInterruptedRunReleasesOverwrittenRecords(t *testing.T) {
 	}
 
 	// Same for artifacts: a2 takes over a1's path, then the run aborts.
+	// A per-artifact 403 is no longer fatal (it is retried/skipped), so the
+	// interruption is simulated with a cancellation, which must still abort.
 	f.files["space-1"] = []models.ProjectFile{{Path: "a?b", Size: 3}}
 	f.artifacts = []models.Artifact{
 		{ID: "a2", Type: "GENERATED_IMAGE", Filename: "x.png", Location: "loc", CreatedAt: day},
 		{ID: "a3", Type: "GENERATED_IMAGE", Filename: "y.png", Location: "loc", CreatedAt: day.Add(time.Hour)},
 	}
 	delete(f.urlErr, "z.txt")
-	f.urlErr["a3"] = client.ErrNotAuthenticated
-	if _, err := run(); !errors.Is(err, client.ErrNotAuthenticated) {
-		t.Fatalf("third run = %v, want auth error", err)
+	f.urlErr["a3"] = context.Canceled
+	if _, err := run(); !errors.Is(err, context.Canceled) {
+		t.Fatalf("third run = %v, want cancellation error", err)
 	}
 
 	f.artifacts = []models.Artifact{{ID: "a1", Type: "GENERATED_IMAGE", Filename: "x.png", Location: "loc", CreatedAt: day}}

@@ -601,6 +601,9 @@ func (cmd *ExportCmd) downloadArtifacts(ctx context.Context, src fileSource, roo
 		}
 		switch {
 		case err != nil && api.IsFatal(err):
+			// Cancellation, timeout, or a dead session (e.g. the re-listing
+			// below also 403s): abort. A per-artifact 403 from download-asset
+			// is NOT classified fatal here — see the artifactURL wrapper.
 			return err
 		case err != nil:
 			failed = append(failed, failedArtifact{i, err})
@@ -649,11 +652,31 @@ type failedArtifact struct {
 	err   error
 }
 
+// errArtifactLink wraps a per-artifact download-link failure (a 403 from
+// /rest/deeper-research/download-asset for one stale or inaccessible
+// Location). It intentionally has no Unwrap method, so errors.Is and
+// api.IsFatal cannot see the inner ErrNotAuthenticated: the artifact is
+// retried with a fresh Location (or recorded as skipped) instead of
+// aborting the whole export. A genuine dead session is still caught
+// because the re-listing in the retry path calls listArtifacts directly,
+// which keeps returning the raw ErrNotAuthenticated.
+type errArtifactLink struct{ err error }
+
+func (e errArtifactLink) Error() string { return e.err.Error() }
+
 // saveArtifact downloads one artifact and records a save or a skip. Errors
 // are returned for the caller to retry or record.
 func saveArtifact(ctx context.Context, src fileSource, root *os.Root, a *models.Artifact, rel string, maxBytes int64, tally *downloadTally, result *fileExport) error {
 	n, tooLarge, err := saveDownload(ctx, src, root, rel, maxBytes, -1, func(ctx context.Context) (string, error) {
-		return src.artifactURL(ctx, *a)
+		u, err := src.artifactURL(ctx, *a)
+		if errors.Is(err, client.ErrNotAuthenticated) {
+			// Per-artifact 403 from download-asset: this one Location is stale
+			// or inaccessible, not a dead session. Wrap it so api.IsFatal stays
+			// false and the retry/skip path runs. Cancellation, timeout, and
+			// any other error pass through untouched and still abort.
+			return "", errArtifactLink{err}
+		}
+		return u, err
 	})
 	switch {
 	case err != nil:
